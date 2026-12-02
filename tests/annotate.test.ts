@@ -2,9 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { annotateToolFor, annotateToolsFor, drawingIdsOfRecord } from "../src/agent/tools/annotate.ts";
+import { annotateToolFor, annotateToolsFor } from "../src/agent/tools/annotate.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
-import { annotationsOf, resolveTargetRect, sceneBoundingBox, type DrawingScene } from "../src/core/canvas-core.ts";
+import { annotationsOf, drawingIdsOfRecord, resolveTargetRect, sceneBoundingBox, type DrawingScene } from "../src/core/canvas-core.ts";
 import { latestTaskMarks } from "../src/core/native-messages.ts";
 
 const scene: DrawingScene = {

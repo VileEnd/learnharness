@@ -76,10 +76,11 @@ export function enterSends(
  *  plain Enter anywhere outside a typing surface or button submits it —
  *  except while a modal surface is open and `scope` (the surface this
  *  submit belongs to) is not inside it. */
-export function useEnterSubmits(submit: () => void, scope?: RefObject<Element | null>): void {
+export function useEnterSubmits(submit: () => void, scope?: RefObject<Element | null>, active = true): void {
 	const submitRef = useRef(submit);
 	submitRef.current = submit;
 	useEffect(() => {
+		if (!active) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Enter") return;
 			if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -97,5 +98,5 @@ export function useEnterSubmits(submit: () => void, scope?: RefObject<Element | 
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [scope]);
+	}, [scope, active]);
 }

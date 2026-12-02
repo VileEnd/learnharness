@@ -10,6 +10,9 @@
  * only while a non-drawing tool is active, so a pen stroke always draws, even across an object.
  * Edits commit on blur (one undo step per edit, not per keystroke). Every editor is a typing surface:
  * Enter belongs to it, never to the window-level submit.
+ *
+ * An object the AI wrote on a notes board (`by: "ai"`) gets a faint accent left border and the tooltip "Written by
+ * the AI". Every edit goes through patchObject, which spreads the object, so a move or resize keeps `by`.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -103,11 +106,13 @@ function ObjectBox({ chatId, scene, object: o, view, interactive, selected, onSe
 		<div
 			data-testid={`canvas-object-${o.id}`}
 			data-object-type={o.type}
+			data-by={o.by}
+			title={o.by === "ai" ? "Written by the AI" : undefined}
 			onPointerDown={(e) => {
 				e.stopPropagation();
 				onSelect(o.id);
 			}}
-			className={cn("absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border bg-card text-card-foreground shadow-sm", interactive ? "pointer-events-auto" : "pointer-events-none", selected ? "border-primary ring-1 ring-primary/40" : "border-border")}
+			className={cn("absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border bg-card text-card-foreground shadow-sm", interactive ? "pointer-events-auto" : "pointer-events-none", selected ? "border-primary ring-1 ring-primary/40" : "border-border", o.by === "ai" && "border-l-2 border-l-(--lh-accent)/60")}
 			style={{ width: box.w, height: box.h, transform: `translate(${box.x * view.zoom + view.x}px, ${box.y * view.zoom + view.y}px) scale(${view.zoom})` }}
 		>
 			<div className="flex shrink-0 cursor-move items-center gap-1 border-b bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" onPointerDown={begin("move")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>

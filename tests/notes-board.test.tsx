@@ -1,0 +1,279 @@
+/**
+ * THE NOTES BOARD (Task 6): CanvasWorkspace `mode: "board"` mounted in linkedom with effects. The board draft
+ * endpoint is a small in-memory fake (GET/PUT with the server's revision rule), so the merge on refresh, the
+ * merge-and-retry on a 409, the unreadable board and Check it run against the real save path. Pointer events
+ * drive the real CanvasEngine (linkedom has no 2D context, so painting is never scheduled).
+ */
+
+import React, { act } from "react";
+import assert from "node:assert/strict";
+import { afterEach, before, describe, it } from "node:test";
+import { parseHTML } from "linkedom";
+import { annotationsOf, drawingIdsOfRecord, resolveTargetRect, type DrawingObject, type DrawingScene } from "../src/core";
+import { patchObject } from "../components/canvas/object-edit.ts";
+
+(globalThis as Record<string, unknown>).React = React;
+const dom = parseHTML("<!doctype html><html><body></body></html>");
+const win = dom.window as unknown as Record<string, unknown>;
+const store = new Map<string, string>();
+win.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+win.getComputedStyle = () => ({ position: "absolute" });
+Object.assign(globalThis, {
+	window: dom.window,
+	document: dom.document,
+	IS_REACT_ACT_ENVIRONMENT: true,
+	CSS: { supports: () => false },
+	getComputedStyle: win.getComputedStyle,
+	// No paint in linkedom (no 2D context): frames never run.
+	requestAnimationFrame: () => 0,
+	cancelAnimationFrame: () => {},
+});
+
+type Mod = typeof import("../components/canvas/canvas-workspace.tsx");
+type InkMod = typeof import("../components/notes/board-ink.ts");
+let CanvasWorkspace: Mod["CanvasWorkspace"];
+let notesMarksOf: InkMod["notesMarksOf"];
+let createRoot: typeof import("react-dom/client").createRoot;
+before(async () => {
+	({ CanvasWorkspace } = await import("../components/canvas/canvas-workspace.tsx"));
+	({ notesMarksOf } = await import("../components/notes/board-ink.ts"));
+	({ createRoot } = await import("react-dom/client"));
+});
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+	globalThis.fetch = realFetch;
+	store.clear();
+});
+
+const scene = (...objects: DrawingObject[]): DrawingScene => ({ version: 1, objects });
+const text = (id: string, x = 0, y = 0, extra: Partial<DrawingObject> = {}): DrawingObject => ({ id, z: 0, type: "text", x, y, w: 200, h: 80, source: id, ...extra }) as DrawingObject;
+const aiBlock = (id = "ai_x_0"): DrawingObject => ({ id, z: 5, by: "ai", type: "markdown", x: 0, y: 300, w: 360, h: 52, source: "From the AI" });
+const stroke = (id: string): DrawingObject => ({ id, z: 1, type: "stroke", brush: "pen", color: "ink", size: 4, points: [[10, 10, 0.5], [40, 40, 0.5]] });
+
+/** The board draft endpoint: rev 0 = no draft (404), stale baseRev = 409 with the current draft, unreadable = 409 without one. */
+function fakeServer(initial: DrawingScene | null) {
+	const srv = { scene: initial ?? scene(), rev: initial ? 1 : 0, unreadable: false, puts: [] as Array<{ scene: DrawingScene; baseRev: number; status: number }>, gets: 0 };
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = String(input);
+		if (!url.endsWith("/drawings/drafts/board")) return Response.json({ error: "Not found" }, { status: 404 });
+		if (!init?.method || init.method === "GET") {
+			srv.gets++;
+			if (srv.unreadable || srv.rev === 0) return Response.json({ error: "Not found" }, { status: 404 });
+			return Response.json({ scene: srv.scene, rev: srv.rev });
+		}
+		const body = JSON.parse(String(init.body)) as { scene: DrawingScene; baseRev: number };
+		const reply = (status: number, json: unknown) => {
+			srv.puts.push({ ...body, status });
+			return Response.json(json, { status });
+		};
+		if (srv.unreadable) return reply(409, { error: "Conflict" });
+		if (body.baseRev !== srv.rev) return reply(409, { scene: srv.scene, rev: srv.rev });
+		srv.scene = body.scene;
+		srv.rev++;
+		return reply(200, { rev: srv.rev });
+	}) as typeof fetch;
+	return srv;
+}
+
+const settle = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const AFTER_AUTOSAVE = 2200;
+
+type BoardProps = Partial<React.ComponentProps<Mod["CanvasWorkspace"]>>;
+async function mount(props: BoardProps = {}) {
+	let get: () => DrawingScene = () => scene();
+	const host = dom.document.createElement("div");
+	dom.document.body.append(host);
+	const root = createRoot(host);
+	const el = (p: BoardProps) => (
+		<CanvasWorkspace mode="board" embedded chatId="c1" callId="board" question="" onSubmit={() => {}} onMinimize={() => {}} onSceneRef={(g) => (get = g)} {...props} {...p} />
+	);
+	await act(async () => root.render(el({})));
+	await settle();
+	const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+	return {
+		host,
+		q,
+		scene: () => get(),
+		rerender: async (p: BoardProps) => {
+			await act(async () => root.render(el(p)));
+			await settle();
+		},
+		unmount: async () => {
+			await act(async () => root.unmount());
+			host.remove();
+		},
+	};
+}
+
+function fire(el: Element, type: string, props: Record<string, unknown> = {}) {
+	const e = new (dom.window as unknown as { Event: typeof Event }).Event(type, { bubbles: true, cancelable: true });
+	for (const [k, v] of Object.entries(props)) Object.defineProperty(e, k, { value: v });
+	el.dispatchEvent(e);
+}
+const ptr = (x: number, y: number) => ({ pointerId: 1, pointerType: "mouse", button: 0, pressure: 0.5, clientX: x, clientY: y });
+async function strokeDown(surface: Element) {
+	await act(async () => {
+		fire(surface, "pointerdown", ptr(10, 10));
+		fire(surface, "pointermove", ptr(40, 40));
+	});
+}
+async function strokeUp(surface: Element) {
+	await act(async () => fire(surface, "pointerup", ptr(60, 60)));
+	await settle();
+}
+const click = async (el: Element) => {
+	await act(async () => fire(el, "click", { button: 0 }));
+	await settle();
+};
+const ids = (s: DrawingScene) => s.objects.map((o) => o.id).sort();
+
+describe("board mode", () => {
+	it("has no Submit, Hint or Your thinking; it has Check it", async () => {
+		fakeServer(null);
+		const b = await mount({ onHint: () => {} });
+		assert.ok(!b.q("canvas-submit"), "no Submit");
+		assert.ok(!b.q("canvas-hint"), "no Hint");
+		assert.ok(!b.q("canvas-thinking"), "no thinking field");
+		assert.ok(!b.host.textContent?.includes("Your thinking"));
+		assert.ok(b.q("board-check"), "Check it");
+		assert.match(b.q("board-check")!.textContent ?? "", /Check it/);
+		assert.notEqual(b.q("canvas-workspace")!.getAttribute("role"), "dialog", "embedded: not a modal");
+		await b.unmount();
+	});
+
+	it("Check it: disabled on an empty board and while a turn runs; sends null or the selected id", async () => {
+		fakeServer(null);
+		const calls: Array<string | null> = [];
+		const empty = await mount({ onCheck: (id) => calls.push(id) });
+		assert.ok(empty.q("board-check")!.hasAttribute("disabled"), "empty board");
+		await strokeDown(empty.q("canvas-surface")!);
+		await strokeUp(empty.q("canvas-surface")!);
+		assert.ok(!empty.q("board-check")!.hasAttribute("disabled"));
+		await click(empty.q("board-check")!);
+		assert.deepEqual([...calls], [null]);
+		await empty.rerender({ onCheck: (id) => calls.push(id), turnBusy: true });
+		assert.ok(empty.q("board-check")!.hasAttribute("disabled"), "turn busy");
+		await empty.unmount();
+
+		fakeServer(scene(text("o1"), text("o2", 300, 0)));
+		const b = await mount({ onCheck: (id) => calls.push(id) });
+		await act(async () => fire(b.q("canvas-object-o2")!, "pointerdown", ptr(310, 10)));
+		await settle();
+		await click(b.q("board-check")!);
+		assert.deepEqual([...calls], [null, "o2"]);
+		await b.unmount();
+	});
+
+	it("a refresh during a stroke merges the server board after the stroke ends, keeping the stroke (Review Focus 1)", async () => {
+		const srv = fakeServer(null);
+		const b = await mount({ boardRefreshKey: 0 });
+		await strokeDown(b.q("canvas-surface")!);
+		// The AI writes while the pen is down.
+		srv.scene = scene(aiBlock());
+		srv.rev = 1;
+		await b.rerender({ boardRefreshKey: 1 });
+		assert.ok(srv.gets >= 2, "the refresh fetched the board");
+		await strokeUp(b.q("canvas-surface")!);
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
+		await b.unmount();
+	});
+
+	it("a 409 on save is merged and retried once, and ends saved with both sides", async () => {
+		const srv = fakeServer(null);
+		const b = await mount();
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		srv.scene = scene(aiBlock());
+		srv.rev = 1;
+		await settle(AFTER_AUTOSAVE);
+		assert.deepEqual(srv.puts.map((p) => p.status), [409, 200]);
+		assert.deepEqual(ids(srv.scene), ["ai_x_0", "s1"]);
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
+		await b.unmount();
+	});
+
+	it("an unreadable board stops autosave, keeps the local mirror and says so", async () => {
+		const srv = fakeServer(null);
+		srv.unreadable = true;
+		const b = await mount();
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		await settle(AFTER_AUTOSAVE);
+		assert.equal(srv.puts.length, 1);
+		assert.match(b.host.textContent ?? "", /This canvas couldn't be read\./);
+		await act(async () => {
+			fire(b.q("canvas-surface")!, "pointerdown", ptr(100, 100));
+			fire(b.q("canvas-surface")!, "pointermove", ptr(140, 140));
+			fire(b.q("canvas-surface")!, "pointerup", ptr(140, 140));
+		});
+		await settle(AFTER_AUTOSAVE);
+		assert.equal(srv.puts.length, 1, "never PUT again over it");
+		const mirror = JSON.parse(store.get("lh:draft:c1:board") ?? "null") as { scene: DrawingScene } | null;
+		assert.deepEqual(ids(mirror!.scene), ["s1", "s2"]);
+		await b.unmount();
+		assert.equal(srv.puts.length, 1, "not even on unmount");
+	});
+
+	it("an AI block carries the provenance look", async () => {
+		fakeServer(scene(text("o1"), aiBlock()));
+		const b = await mount();
+		assert.equal(b.q("canvas-object-ai_x_0")!.getAttribute("title"), "Written by the AI");
+		assert.equal(b.q("canvas-object-o1")!.getAttribute("title"), null);
+		await b.unmount();
+	});
+});
+
+// ---- teacher ink on the live board ----
+
+const snapshot = (drawingId: string) => ({ role: "custom", customType: "notes-snapshot", content: "", details: { drawingId } });
+const annotate = (callId: string, drawingId: string, marks: unknown[]) => [
+	{ role: "assistant", content: [{ type: "toolCall", id: callId, name: "annotate", arguments: { drawingId, marks } }] },
+	{ role: "toolResult", toolCallId: callId, toolName: "annotate", content: [{ type: "text", text: "ok" }], isError: false, details: { ok: true } },
+];
+
+describe("notesMarksOf (Review Focus 2)", () => {
+	const record = [
+		snapshot("drw_1"),
+		...annotate("call_a", "drw_1", [{ kind: "circle", target: { object: "o1" } }, { kind: "cross", target: { object: "o9" } }]),
+		...annotate("call_b", "drw_1", [{ kind: "note", target: { object: "o2" }, label: "why?" }]),
+		...annotate("call_c", "drw_1", [{ kind: "check", target: { cell: "A1" } }, { kind: "arrow", from: { object: "o1" }, to: { object: "o9" } }]),
+	];
+	it("folds every snapshot's annotations (the record has them)", () => {
+		assert.deepEqual(drawingIdsOfRecord(record), ["drw_1"]);
+		assert.equal(annotationsOf(record, "drw_1").length, 3);
+	});
+	it("drops a mark on a deleted object and keeps a moved one at its board position", () => {
+		const board = scene(text("o1", 500, 400), text("o2"));
+		const out = notesMarksOf(record, board);
+		const a = out.find((e) => e.callId === "call_a")!;
+		assert.deepEqual(a.marks, [{ kind: "circle", target: { object: "o1" } }], "o9 is gone");
+		const r = resolveTargetRect({ object: "o1" }, a.scene, a.box)!;
+		assert.deepEqual({ x: r.x, y: r.y }, { x: 500, y: 400 }, "the moved object's current place");
+		assert.ok(!out.some((e) => e.callId === "call_c"), "a cell mark and an arrow with a missing end are dropped");
+	});
+	it("skips a dismissed call id", () => {
+		const out = notesMarksOf(record, { ...scene(text("o1"), text("o2")), dismissed: ["call_b"] });
+		assert.deepEqual(out.map((e) => e.callId), ["call_a"]);
+	});
+	it("dismissing a note adds its call id to dismissed and saves", async () => {
+		const srv = fakeServer(scene(text("o1"), text("o2", 300, 0)));
+		const b = await mount({ messages: record });
+		assert.ok(b.q("board-ink"), "the marks are drawn");
+		await click(b.q("board-ink-dismiss-call_b")!);
+		assert.deepEqual(b.scene().dismissed, ["call_b"]);
+		assert.ok(!b.q("board-ink-dismiss-call_b"), "the note is gone");
+		await settle(50);
+		assert.deepEqual(srv.scene.dismissed, ["call_b"], "saved");
+		await b.unmount();
+	});
+});
+
+describe("object edits keep provenance", () => {
+	it("a moved by:ai block is still by:ai", () => {
+		const moved = patchObject(scene(aiBlock()), "ai_x_0", { x: 40, y: 50, w: 400, h: 60 });
+		assert.equal(moved.objects[0]!.by, "ai");
+		assert.equal((moved.objects[0] as { x: number }).x, 40);
+	});
+});

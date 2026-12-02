@@ -8,6 +8,7 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { healEncodedArguments } from "./argument-heal.ts";
+import { attachmentsOf } from "./attachments.ts";
 
 export type Brush = "pen" | "pencil" | "marker";
 export type ShapeKind = "line" | "arrow" | "rect" | "ellipse";
@@ -663,6 +664,18 @@ export function annotationsOf(messages: readonly unknown[], drawingId: string): 
 		}
 	}
 	return out;
+}
+
+/** Drawing ids the chat's submissions name, and the free drawings attached to messages and thinking
+ *  (core/attachments.ts), newest last. */
+export function drawingIdsOfRecord(messages: readonly unknown[]): string[] {
+	const ids: string[] = [];
+	for (const m of messages) {
+		const d = (m as { role?: string; details?: { drawingId?: unknown } }).details;
+		if ((m as { role?: string }).role === "custom" && typeof d?.drawingId === "string" && !ids.includes(d.drawingId)) ids.push(d.drawingId);
+		for (const ref of attachmentsOf(m)) if (ref.kind === "drawing" && !ids.includes(ref.id)) ids.push(ref.id);
+	}
+	return ids;
 }
 
 /** The drawing a learner marker carries and the task it belongs to: a canvas submission, a practice thinking

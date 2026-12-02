@@ -20,11 +20,10 @@ import {
 import { ChatInputError, inputAppends, parseChatInput } from "../src/core/input-events.ts";
 import { newThinkingMessage, newUserMessage, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import type { AttachmentStore, DrawingStore } from "../src/core/ports.ts";
-import { drawingIdOf, type DrawingScene } from "../src/core/canvas-core.ts";
+import { drawingIdOf, drawingIdsOfRecord, type DrawingScene } from "../src/core/canvas-core.ts";
 import { attachmentStore } from "../src/store/attachments.ts";
 import { createDrawingTranscriber, DESCRIBE_IMAGE_PROMPT } from "../src/agent/subagents/drawing-transcriber.ts";
 import { currentAttachments, prepareAttachmentContext } from "../src/server/attachment-context.ts";
-import { drawingIdsOfRecord } from "../src/agent/tools/annotate.ts";
 import { projectView } from "../src/core/view.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import { call, chat, prose, result } from "./learner-helpers.ts";

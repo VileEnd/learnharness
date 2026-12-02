@@ -16,12 +16,22 @@
  * thinking field's, it has no question, hints, ink or thinking field; "Attach drawing" uploads the drawing (the same
  * /drawings submission) and hands its id to the caller, which attaches it as a card (components/attachments.tsx).
  * Its draft lives under the call id FREE_DRAWING_CALL_ID, so a closed pad loses nothing; attaching clears it.
+ *
+ * THE BOARD MODE (notes): the persistent canvas of a notes session (draft NOTES_BOARD_ID), usually `embedded` beside
+ * the chat: in normal flow, filling its parent, claiming neither Esc, the back gesture, Enter nor dictation. No
+ * question, hints, thinking field or Submit; "Check it" hands the selected object (or null) to `onCheck`. The AI
+ * writes to the same draft, so a stale-rev 409 is merged (mergeScenes: mine wins a both-edit) and retried once, and
+ * a `boardRefreshKey` bump (the board-changed event) GETs and merges the server board, never while a stroke is in
+ * progress (it lands when the gesture ends, so the stroke is kept). A 409 without a draft means the stored board is
+ * unreadable: autosave stops for good (the local mirror keeps the work) and the board says so. The tutor's marks
+ * on board snapshots are drawn on the live board (components/notes/board-ink.ts) and can be dismissed one call at
+ * a time (the call id joins `scene.dismissed`, saved at once).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-	ArrowUpRightIcon, CircleIcon, EraserIcon, EyeIcon, EyeOffIcon, FileTextIcon, HandIcon, HighlighterIcon, ImageIcon, LightbulbIcon, MinusIcon, Minimize2Icon,
-	MousePointer2Icon, PencilIcon, PenLineIcon, Redo2Icon, ScanIcon, SigmaIcon, SquareIcon, TableIcon, TypeIcon, Undo2Icon,
+	ArrowUpRightIcon, CheckIcon, CircleIcon, EraserIcon, EyeIcon, EyeOffIcon, FileTextIcon, HandIcon, HighlighterIcon, ImageIcon, LightbulbIcon, MinusIcon, Minimize2Icon,
+	MousePointer2Icon, PencilIcon, PenLineIcon, Redo2Icon, ScanIcon, SigmaIcon, SquareIcon, TableIcon, TypeIcon, Undo2Icon, XIcon,
 } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
@@ -33,7 +43,7 @@ import { isTopModal, useModal } from "@/components/ui/use-modal";
 import type { Viewport } from "@/components/pan-zoom";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
-import { hintsFor, isInputBoundary, latestTaskMarks, nextObjectId, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
+import { hintsFor, isInputBoundary, latestTaskMarks, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
 import { CanvasEngine, type CanvasTool } from "./canvas-engine";
 import { fitImageSize, PALETTE_NAMES, revealView, screenColor } from "./geometry";
 import { CanvasObjectsLayer, uploadAsset } from "./canvas-objects";
@@ -41,7 +51,8 @@ import { TeacherInk, teacherInkBoxes, teacherNoteSides } from "./teacher-ink";
 import type { Side } from "./note-layout.ts";
 import { useDrawingScene } from "./use-drawing-scene";
 import { HintStrip, HintsButton } from "./hints";
-import { pickDraft, readLocalDraft, writeLocalDraft } from "./draft";
+import { mergeBoardConflict, pickDraft, readConflict, readLocalDraft, writeLocalDraft, type ServerDraft } from "./draft";
+import { notesMarksOf, type BoardMarks } from "@/components/notes/board-ink";
 
 export const AUTOSAVE_MS = 2000;
 /** The drawing pad's draft key (drafts/<callId>.json): one per chat, emptied when a drawing is attached. */
@@ -88,8 +99,18 @@ export interface CanvasWorkspaceProps {
 	messages?: readonly unknown[];
 	/** A turn is running: a hint request without a reply yet is then "pending" (Getting a hint…), else it is just empty. */
 	turnBusy?: boolean;
-	/** "free": the drawing pad (no task; Submit attaches the drawing). Default "task". */
-	mode?: "task" | "free";
+	/** "free": the drawing pad (no task; Submit attaches the drawing). "board": the notes board (no task, no
+	 *  Submit; Check it). Default "task". */
+	mode?: "task" | "free" | "board";
+	/** In normal flow, filling its parent, instead of an overlay; claims neither Esc, the back gesture, Enter
+	 *  nor dictation. */
+	embedded?: boolean;
+	/** Board: "Check it" with the selected object's id, or null for the whole board. */
+	onCheck?: (selectedId: string | null) => void;
+	/** Board: bumped when the server board changed (the AI wrote); the board GETs and merges it. */
+	boardRefreshKey?: number;
+	/** Hands the host a getter for the current (committed) scene, once on mount. */
+	onSceneRef?: (get: () => DrawingScene) => void;
 }
 
 /** Pure: may Submit fire? Something to send, and the required thinking present. */
@@ -112,8 +133,9 @@ function nextZ(scene: DrawingScene): number {
 	return z;
 }
 
-export function CanvasWorkspace({ chatId, callId, question, details, requireThinking = false, onSubmit, onHint, onMinimize, compactionRunning = false, messages = [], turnBusy = false, mode = "task" }: CanvasWorkspaceProps) {
+export function CanvasWorkspace({ chatId, callId, question, details, requireThinking = false, onSubmit, onHint, onMinimize, compactionRunning = false, messages = [], turnBusy = false, mode = "task", embedded = false, onCheck, boardRefreshKey = 0, onSceneRef }: CanvasWorkspaceProps) {
 	const free = mode === "free";
+	const board = mode === "board";
 	const rootRef = useRef<HTMLDivElement>(null);
 	const engineRef = useRef<CanvasEngine | null>(null);
 	// The mode on screen comes from the appearance provider (Follow system
@@ -157,6 +179,13 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const [thinking, setThinking] = useState("");
 	const thinkingRef = useRef("");
 	const revRef = useRef(0);
+	// Board: the last draft the server and this board shared (the merge base), a server draft waiting for the
+	// stroke in progress to end, a refresh asked for while a save ran, and the unreadable stop.
+	const baseRef = useRef<DrawingScene>(EMPTY_SCENE);
+	const pendingServerRef = useRef<ServerDraft | null>(null);
+	const pendingRefreshRef = useRef(false);
+	const unreadableRef = useRef(false);
+	const [unreadable, setUnreadable] = useState(false);
 	const dirtyRef = useRef(false);
 	const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const savingRef = useRef(false);
@@ -166,11 +195,12 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const coarse = useCoarsePointer();
 	useAutoGrow(fieldRef, thinking);
 
-	// ── the back gesture and Esc: one Esc, one action (minimise) ──
-	useBackDismiss(true, onMinimize);
+	// ── the back gesture and Esc: one Esc, one action (minimise); an embedded board claims neither ──
+	useBackDismiss(!embedded, onMinimize);
 	const dialogRef = useRef<HTMLDivElement>(null);
-	useModal(dialogRef, true, "session");
+	useModal(dialogRef, !embedded, "session");
 	useEffect(() => {
+		if (embedded) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape" || !isTopModal(dialogRef.current)) return;
 			e.preventDefault();
@@ -181,7 +211,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [onMinimize]);
+	}, [onMinimize, embedded]);
 
 	// ── dictation feeds "Your thinking" while the workspace is open ──
 	useDictationTarget(
@@ -190,16 +220,37 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			thinkingRef.current = v;
 			setThinking(v);
 		}, []),
-		!free,
+		!free && !board && !embedded,
 	);
 
+	// ── board: adopt a newer server draft, merged with the local board; never mid-stroke ──
+	const adoptServer = useCallback((): boolean => {
+		const server = pendingServerRef.current;
+		if (!server || engineRef.current?.isGesturing()) return false;
+		pendingServerRef.current = null;
+		const merged = mergeBoardConflict(baseRef.current, sceneRef.current, server);
+		baseRef.current = server.scene;
+		revRef.current = merged.rev;
+		sceneRef.current = merged.scene;
+		engineRef.current?.setScene(merged.scene);
+		setScene(merged.scene);
+		dirtyRef.current = merged.save;
+		writeLocalDraft(chatId, callId, { scene: merged.scene, rev: merged.rev, dirty: merged.save });
+		return merged.save;
+	}, [chatId, callId]);
+	const scheduleSave = useCallback(() => {
+		if (saveTimer.current) clearTimeout(saveTimer.current);
+		saveTimer.current = setTimeout(() => void saveNowRef.current(), AUTOSAVE_MS);
+	}, []);
+
 	// ── draft save (server, revisioned) ──
-	const saveNow = useCallback(async () => {
+	const saveNow = useCallback(async (retry = true): Promise<void> => {
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		saveTimer.current = null;
-		if (!dirtyRef.current || savingRef.current) return;
+		if (!dirtyRef.current || savingRef.current || unreadableRef.current) return;
 		savingRef.current = true;
 		const snapshot = sceneRef.current;
+		let again = false;
 		try {
 			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/drawings/drafts/${encodeURIComponent(callId)}`, {
 				method: "PUT",
@@ -209,6 +260,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			if (res.ok) {
 				const { rev } = (await res.json()) as { rev: number };
 				revRef.current = rev;
+				baseRef.current = snapshot;
 				if (sceneRef.current === snapshot) {
 					dirtyRef.current = false;
 					writeLocalDraft(chatId, callId, { scene: snapshot, rev, dirty: false });
@@ -216,9 +268,23 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 					writeLocalDraft(chatId, callId, { scene: sceneRef.current, rev, dirty: true });
 				}
 			} else if (res.status === 409) {
-				// Another device saved first: its draft wins; say so.
-				const cur = (await res.json().catch(() => null)) as { scene?: DrawingScene; rev?: number } | null;
-				if (cur?.scene && typeof cur.rev === "number") {
+				const cur = readConflict(await res.json().catch(() => null));
+				if (board) {
+					// The board: the AI (or another device) wrote first. Merge and save again, once; no draft at all
+					// means the stored board is unreadable, so stop for good and never PUT over it.
+					if (cur === "unreadable") {
+						unreadableRef.current = true;
+						setUnreadable(true);
+					} else {
+						pendingServerRef.current = cur;
+						// A second conflict on the retry waits for the next autosave instead of looping now.
+						if (adoptServer()) {
+							if (retry) again = true;
+							else scheduleSave();
+						}
+					}
+				} else if (cur !== "unreadable") {
+					// Another device saved first: its draft wins; say so.
 					revRef.current = cur.rev;
 					dirtyRef.current = false;
 					sceneRef.current = cur.scene;
@@ -234,7 +300,12 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		} finally {
 			savingRef.current = false;
 		}
-	}, [chatId, callId]);
+		if (again) return saveNowRef.current(false);
+		if (pendingRefreshRef.current) {
+			pendingRefreshRef.current = false;
+			void refreshRef.current();
+		}
+	}, [chatId, callId, board, adoptServer, scheduleSave]);
 	const saveNowRef = useRef(saveNow);
 	saveNowRef.current = saveNow;
 
@@ -244,11 +315,51 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			setScene(next);
 			dirtyRef.current = true;
 			writeLocalDraft(chatId, callId, { scene: next, rev: revRef.current, dirty: true });
-			if (saveTimer.current) clearTimeout(saveTimer.current);
-			saveTimer.current = setTimeout(() => void saveNowRef.current(), AUTOSAVE_MS);
+			if (!unreadableRef.current) scheduleSave();
 		},
-		[chatId, callId],
+		[chatId, callId, scheduleSave],
 	);
+
+	// ── board: the server board changed (boardRefreshKey): GET it and merge ──
+	const refresh = useCallback(async () => {
+		if (!board || unreadableRef.current) return;
+		if (savingRef.current) {
+			pendingRefreshRef.current = true;
+			return;
+		}
+		let server: ServerDraft | null = null;
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/drawings/drafts/${encodeURIComponent(callId)}`);
+			if (res.ok) server = (await res.json()) as ServerDraft;
+		} catch {
+			/* offline: the next bump or save catches up */
+		}
+		if (!server || server.rev <= revRef.current) return;
+		if (savingRef.current) {
+			pendingRefreshRef.current = true;
+			return;
+		}
+		pendingServerRef.current = server;
+		if (adoptServer()) scheduleSave();
+	}, [board, chatId, callId, adoptServer, scheduleSave]);
+	const refreshRef = useRef(refresh);
+	refreshRef.current = refresh;
+	const seenRefreshKey = useRef(boardRefreshKey);
+	useEffect(() => {
+		if (seenRefreshKey.current === boardRefreshKey) return;
+		seenRefreshKey.current = boardRefreshKey;
+		void refreshRef.current();
+	}, [boardRefreshKey]);
+	// A server draft that arrived mid-stroke lands when the gesture ends (after the stroke's own commit).
+	const onGestureEnd = () => {
+		if (board && pendingServerRef.current && adoptServer()) scheduleSave();
+	};
+	const onGestureEndRef = useRef(onGestureEnd);
+	onGestureEndRef.current = onGestureEnd;
+	useEffect(() => {
+		onSceneRef?.(() => sceneRef.current);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- handed over once per workspace instance
+	}, []);
 
 	// ── mount: engine + draft load ──
 	useEffect(() => {
@@ -260,6 +371,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			onSelect: setSelected,
 			onViewChange: setView,
 			onPlace: (t, at) => placeObject(t, at),
+			onGestureEnd: () => onGestureEndRef.current(),
 		});
 		engineRef.current = engine;
 		let cancelled = false;
@@ -273,6 +385,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			}
 			if (cancelled) return;
 			const picked = pickDraft(server, readLocalDraft(chatId, callId));
+			if (server) baseRef.current = server.scene;
 			if (picked) {
 				revRef.current = picked.rev;
 				sceneRef.current = picked.scene;
@@ -349,6 +462,9 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		const onPaste = (e: ClipboardEvent) => {
 			const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
 			if (!file) return;
+			// Embedded beside a chat: a paste into the composer is the composer's.
+			const target = e.target as Node | null;
+			if (embedded && target && target !== document.body && !dialogRef.current?.contains(target)) return;
 			e.preventDefault();
 			const r = rootRef.current?.getBoundingClientRect();
 			const v = engineRef.current?.getView() ?? { zoom: 1, x: 0, y: 0 };
@@ -356,11 +472,11 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		};
 		document.addEventListener("paste", onPaste);
 		return () => document.removeEventListener("paste", onPaste);
-	}, [addImage]);
+	}, [addImage, embedded]);
 
 	// ── submit and hint ──
 	const objectCount = scene.objects.length;
-	const canSubmit = free ? loaded && !busy && objectCount > 0 : loaded && !compactionRunning && canSubmitWork({ text: thinking, objectCount, requireThinking, busy });
+	const canSubmit = board ? false : free ? loaded && !busy && objectCount > 0 : loaded && !compactionRunning && canSubmitWork({ text: thinking, objectCount, requireThinking, busy });
 	// The canvas as it is now: PNG + scene POSTed to /drawings; undefined for an empty scene (nothing is sent).
 	const uploadSnapshot = async (): Promise<string | undefined> => {
 		const engine = engineRef.current;
@@ -434,7 +550,22 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			setBusy(false);
 		}
 	};
-	useEnterSubmits(() => void submit(), dialogRef);
+	useEnterSubmits(() => void submit(), dialogRef, !board && !embedded);
+
+	// ── board: Check it, and the tutor's marks on the live board ──
+	const canCheck = board && loaded && objectCount > 0 && !turnBusy;
+	const check = () => {
+		if (!canCheck) return;
+		onCheck?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
+	};
+	const boardMarks = useMemo<BoardMarks[]>(() => (board ? notesMarksOf(messages, scene) : []), [board, messages, scene]);
+	const dismissMarks = (markCallId: string) => {
+		const cur = sceneRef.current;
+		const dismissed = [...new Set([...(cur.dismissed ?? []), markCallId])].sort();
+		commit({ ...cur, dismissed });
+		void saveNowRef.current();
+	};
+	const hasInk = board ? boardMarks.length > 0 : !!inkDrawing;
 
 	useEffect(() => {
 		themeRef.current = theme;
@@ -446,15 +577,16 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	return (
 		<div
 			ref={dialogRef}
-			data-autofocus
+			data-autofocus={embedded ? undefined : true}
 			data-testid="canvas-workspace"
-			role="dialog"
-			aria-modal="true"
-			aria-label={free ? "Drawing pad" : "Canvas"}
-			className="absolute inset-0 z-40 flex flex-col overflow-y-auto bg-background/95 p-3 backdrop-blur-sm"
+			data-mode={mode}
+			role={embedded ? "region" : "dialog"}
+			aria-modal={embedded ? undefined : true}
+			aria-label={board ? "Board" : free ? "Drawing pad" : "Canvas"}
+			className={embedded ? "flex size-full min-h-0 flex-col" : "absolute inset-0 z-40 flex flex-col overflow-y-auto bg-background/95 p-3 backdrop-blur-sm"}
 		>
 			{/* The question strip */}
-			<div data-testid="canvas-question" className="mb-2 max-h-[min(7rem,18dvh)] shrink-0 overflow-y-auto rounded-lg border bg-card px-3 py-2">
+			{!board && <div data-testid="canvas-question" className="mb-2 max-h-[min(7rem,18dvh)] shrink-0 overflow-y-auto rounded-lg border bg-card px-3 py-2">
 				{free ? (
 					<p className="text-sm text-muted-foreground">{question}</p>
 				) : (
@@ -463,7 +595,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 						{details ? <ToolContentResponse>{details}</ToolContentResponse> : null}
 					</div>
 				)}
-			</div>
+			</div>}
 
 			{/* The toolbar */}
 			<div data-testid="canvas-toolbar" className="sticky top-0 z-10 mb-2 flex shrink-0 flex-wrap items-center gap-1 rounded-lg border bg-card p-1">
@@ -497,29 +629,41 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				<button type="button" title="Reset zoom" aria-label="Reset zoom" data-testid="canvas-zoom-reset" onClick={() => engineRef.current?.setView({ zoom: 1, x: 0, y: 0 })} className="flex items-center gap-1 rounded-md px-1.5 py-1 pointer-coarse:py-2.5 text-xs tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground">
 					<ScanIcon className="size-4" /> {zoomPct}%
 				</button>
-				{inkDrawing && (
+				{hasInk && (
 					<button type="button" title="Teacher marks" aria-label="Teacher marks" aria-pressed={showInk} data-testid="canvas-ink-toggle" onClick={() => setShowInk((v) => !v)} className={cn("flex items-center gap-1 rounded-md px-1.5 py-1 pointer-coarse:py-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground", showInk && "bg-accent text-foreground")}>
 						{showInk ? <EyeIcon className="size-4" /> : <EyeOffIcon className="size-4" />} Teacher marks
 					</button>
 				)}
 				<span className="ml-auto" />
-				{!free && <HintsButton hints={hints} open={hintsOpen} onToggle={() => setHintsOpen((v) => !v)} />}
-				<button type="button" title="Minimise (Esc)" aria-label="Minimise" data-testid="canvas-minimize" onClick={onMinimize} className="rounded-md p-1.5 pointer-coarse:p-2.5 text-muted-foreground hover:bg-accent hover:text-foreground">
+				{!free && !board && <HintsButton hints={hints} open={hintsOpen} onToggle={() => setHintsOpen((v) => !v)} />}
+				{board && (
+					<Button type="button" variant="outline" data-testid="board-check" disabled={!canCheck} onClick={check} title={selected ? "Check the selected object" : "Check the board"} className="h-8 rounded-[6px] px-3 text-sm">
+						<CheckIcon className="size-4" /> Check it
+					</Button>
+				)}
+				{!embedded && <button type="button" title="Minimise (Esc)" aria-label="Minimise" data-testid="canvas-minimize" onClick={onMinimize} className="rounded-md p-1.5 pointer-coarse:p-2.5 text-muted-foreground hover:bg-accent hover:text-foreground">
 					<Minimize2Icon className="size-4" />
-				</button>
+				</button>}
 			</div>
+
+			{board && (unreadable || error) && (
+				<p role="alert" data-testid="board-alert" className="mb-2 shrink-0 rounded-md border border-destructive/40 px-3 py-1.5 text-sm text-destructive">
+					{unreadable ? "This canvas couldn't be read." : error}
+				</p>
+			)}
 
 			{/* The surface */}
 			<div className="relative min-h-24 flex-1 overflow-hidden rounded-xl border bg-card">
 				<div ref={rootRef} data-testid="canvas-surface" className="absolute inset-0" />
 				<CanvasObjectsLayer chatId={chatId} scene={scene} view={view} interactive={interactive} selectedId={selected} onSelect={setSelected} onCommit={commit} />
-				{showInk && inkDrawing && (
+				{showInk && !board && inkDrawing && (
 					<svg data-testid="canvas-ink" className="pointer-events-none absolute inset-0 size-full overflow-hidden" aria-hidden>
 						<g transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
 							<WorkspaceInk key={inkDrawing.drawingId} chatId={chatId} drawingId={inkDrawing.drawingId} marks={inkDrawing.marks} marksKey={inkKey} live={scene} theme={theme} zoom={view.zoom} onReveal={revealMarks} />
 						</g>
 					</svg>
 				)}
+				{board && showInk && boardMarks.length > 0 && <BoardInk marks={boardMarks} view={view} theme={theme} onDismiss={dismissMarks} />}
 				{notice && (
 					<div role="status" data-testid="canvas-notice" className="absolute left-1/2 top-2 -translate-x-1/2 rounded-full border bg-popover px-3 py-1 text-xs shadow">
 						{notice}
@@ -537,10 +681,10 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			</div>
 
 			{/* The newest hint, above the thinking box (capped, collapsible) */}
-			{!free && <HintStrip hints={hints} turnBusy={hintTurnBusy} />}
+			{!free && !board && <HintStrip hints={hints} turnBusy={hintTurnBusy} />}
 
 			{/* The bottom bar: Your thinking + Hint + Submit */}
-			<div data-testid="canvas-bottom" className="mt-2 shrink-0 rounded-[10px] border border-border/70 bg-card transition-colors focus-within:border-primary/50">
+			{!board && <div data-testid="canvas-bottom" className="mt-2 shrink-0 rounded-[10px] border border-border/70 bg-card transition-colors focus-within:border-primary/50">
 				{!free && (<>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					Your thinking{requireThinking ? " (required)" : ""}
@@ -580,8 +724,51 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 						</Button>
 					</div>
 				</div>
-			</div>
+			</div>}
 		</div>
+	);
+}
+
+/**
+ * The tutor's marks on the live board, one group per annotate call (notesMarksOf), each with a dismiss button at the
+ * top-right of its first mark's target. Targets resolve against the live board, so marks follow moved objects.
+ */
+function BoardInk({ marks, view, theme, onDismiss }: { marks: BoardMarks[]; view: Viewport; theme: "light" | "dark"; onDismiss: (callId: string) => void }) {
+	const placed = new Map<string, number>();
+	return (
+		<>
+			<svg data-testid="board-ink" className="pointer-events-none absolute inset-0 size-full overflow-hidden" aria-hidden>
+				<g transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
+					{marks.map((e) => (
+						<TeacherInk key={e.callId} marks={e.marks} scene={e.scene} box={e.box} space="world" theme={theme} zoom={view.zoom} />
+					))}
+				</g>
+			</svg>
+			{marks.map((e) => {
+				const first = e.marks[0];
+				const target = first ? (first.kind === "arrow" ? first.from : first.target) : undefined;
+				const r = target ? resolveTargetRect(target, e.scene, e.box) : null;
+				if (!r) return null;
+				// Two calls on the same spot: the second button sits beside the first.
+				const key = `${r.x}:${r.y}:${r.w}`;
+				const n = placed.get(key) ?? 0;
+				placed.set(key, n + 1);
+				return (
+					<button
+						key={e.callId}
+						type="button"
+						data-testid={`board-ink-dismiss-${e.callId}`}
+						title="Dismiss this note"
+						aria-label="Dismiss this note"
+						onClick={() => onDismiss(e.callId)}
+						className="absolute z-10 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border bg-popover text-muted-foreground shadow-sm hover:text-foreground"
+						style={{ left: (r.x + r.w) * view.zoom + view.x - n * 22, top: r.y * view.zoom + view.y }}
+					>
+						<XIcon className="size-3" />
+					</button>
+				);
+			})}
+		</>
 	);
 }
 
