@@ -260,7 +260,29 @@
 - [ ] **Step 4: Run them and verify they pass.**
 - [ ] **Step 5: Commit.** `"Notes page: canvas-first layout, snapshots and Check it"`
 
-### Task 8: Docs, fixtures, full gates, visual check and release 0.94.0
+### Task 8: Mutation tests on the three pure functions
+
+The owner asked for this on 2026-12-03. The project had no mutation testing before.
+
+**Files:**
+- Modify: `package.json`:
+  - dev dependencies `@stryker-mutator/core` (latest stable);
+  - script `"test:mutation": "stryker run"`.
+- Create: `stryker.config.json`:
+  - `testRunner: "command"`;
+  - `commandRunner.command`: `NODE_ENV=test npx tsx --import ./tests/setup.ts --test tests/notes-board-core.test.ts tests/notes-placement.test.ts tests/notes-board.test.tsx`;
+  - `mutate`: the functions `mergeScenes`, `placeBlocks` and `canvasWriteProblems` (Tasks 1–2) and `components/notes/board-ink.ts`. Use line ranges or separate files so the rest of canvas-core is not mutated;
+  - `thresholds: { high: 90, low: 85, break: 85 }`;
+  - `reporters: ["clear-text", "progress"]`.
+- Modify: `.gitignore`: `.stryker-tmp/` and `reports/mutation/`.
+- Tests: the existing test files from Tasks 1, 2 and 6, strengthened where mutants survive.
+
+- [ ] **Step 1:** Install, then run `npm run test:mutation`. Record the score and the surviving mutants.
+- [ ] **Step 2:** For each survivor, either add the simplest assertion that kills it (to the owning test file), or, if the mutant is equivalent (no behaviour change), write down why in the task report.
+- [ ] **Step 3:** Run `npm run test:mutation` again. Expected: score ≥ 85 and the run does not break. `npm test` is still green.
+- [ ] **Step 4:** Commit `"Mutation tests for the board merge, placement and note filter"`. `npm test` must not run Stryker: mutation testing is on demand only.
+
+### Task 9: Docs, fixtures, full gates, visual check and release 0.94.0
 
 **Files:**
 - Modify: `docs/architecture.md`: a short Notes section next to Practice.
