@@ -1,14 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useBackDismiss } from "@/components/use-back-dismiss";
 import { isTopModal, useModal } from "@/components/ui/use-modal";
 import { useCoarsePointer } from "@/components/use-coarse-pointer";
 import { fitGraphView, fitZoomFor, pinchView, zoomedGraphView, type Pt, type Viewport } from "@/components/pan-zoom";
-import { renderMermaid } from "@/components/mermaid-render";
-import { useAppearance } from "@/components/settings/appearance";
+import { MERMAID_FONT_SIZE, NARROW_WIDTH, diagramReady, loadDiagram, renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
@@ -69,10 +68,124 @@ export function chartSize(svg: string): { w: number; h: number } {
 	return { w: 600, h: 400 };
 }
 
+/** Resolved reading font stack after mount plus a font-load epoch counter, so
+ *  pele measures the chart's own container font and re-measures when webfonts
+ *  finish loading even if the CSS font-family string did not change. */
+export function useChartFont(targetRef?: RefObject<Element | null>): { fontFamily: string | undefined; fontEpoch: number } {
+	const [state, setState] = useState<{ fontFamily: string | undefined; fontEpoch: number }>({
+		fontFamily: undefined,
+		fontEpoch: 0,
+	});
+	useEffect(() => {
+		const refresh = (bumpEpoch = false) => {
+			const next = resolvedChartFont(targetRef?.current);
+			setState((prev) => {
+				const epoch = bumpEpoch ? prev.fontEpoch + 1 : prev.fontEpoch;
+				return prev.fontFamily === next && prev.fontEpoch === epoch ? prev : { fontFamily: next, fontEpoch: epoch };
+			});
+		};
+		refresh(false);
+		let cancelled = false;
+		const onFontsLoaded = () => {
+			if (!cancelled) refresh(true);
+		};
+		void document.fonts?.ready.then(onFontsLoaded);
+		document.fonts?.addEventListener?.("loadingdone", onFontsLoaded);
+		// The reading font is set on <html> (appearance <style>, data-theme).
+		const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(() => refresh(false)) : null;
+		observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
+		return () => {
+			cancelled = true;
+			document.fonts?.removeEventListener?.("loadingdone", onFontsLoaded);
+			observer?.disconnect();
+		};
+	}, [targetRef]);
+	return state;
+}
+
+/** The column's width in chart px at the reference size (the width the em
+ *  cap lets a chart use), but only while it is narrower than NARROW_WIDTH —
+ *  otherwise undefined, so wide columns re-render nothing on resize. Read
+ *  from the enclosing `.lh-prose` (it outlives the skeleton/chart swap). */
+function useNarrowWidth(targetRef: RefObject<Element | null>, enabled: boolean): number | undefined {
+	const [width, setWidth] = useState<number | undefined>(undefined);
+	useEffect(() => {
+		const el = targetRef.current;
+		if (!enabled || !el || typeof ResizeObserver === "undefined") return;
+		const column = el.closest(".lh-prose") ?? el.parentElement ?? el;
+		const measure = () => {
+			// The current holder (the skeleton the effect saw may be gone).
+			const fs = Number.parseFloat(getComputedStyle(targetRef.current ?? column).fontSize);
+			const w = column.clientWidth;
+			if (!(fs > 0) || !(w > 0)) return;
+			const units = Math.floor(((w * MERMAID_FONT_SIZE) / fs) / 8) * 8;
+			setWidth(units < NARROW_WIDTH ? units : undefined);
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(column);
+		return () => ro.disconnect();
+	}, [targetRef, enabled]);
+	return enabled ? width : undefined;
+}
+
+/** One chart, rendered with pele (components/mermaid-render.ts) for the inline
+ *  block and the overlay. The diagram type's code (and temml for TeX labels)
+ *  loads on first use; until then `loading`. Once loaded the render is
+ *  synchronous, so a source change replaces the svg in the same commit (no
+ *  stale frame). `chart` undefined renders nothing. `idPrefix` keeps svg ids
+ *  unique per instance. A failed chunk load shows as an error with retry.
+ *  `fitColumn` (the inline block) lets a wide chart flip direction in a
+ *  narrow column (useNarrowWidth); the overlay shows natural size. */
+export function useDiagram(
+	chart: string | undefined,
+	targetRef: RefObject<Element | null>,
+	idPrefix: string,
+	fitColumn = false,
+): { svg: string | null; error: string | null; loading: boolean; retry: () => void } {
+	const { fontFamily, fontEpoch } = useChartFont(targetRef);
+	const maxWidth = useNarrowWidth(targetRef, fitColumn);
+	const [attempt, setAttempt] = useState(0);
+	const [loaded, setLoaded] = useState(0);
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const ready = chart !== undefined && diagramReady(chart);
+	useEffect(() => {
+		if (chart === undefined || diagramReady(chart)) return;
+		let cancelled = false;
+		setLoadError(null);
+		loadDiagram(chart).then(
+			() => {
+				if (!cancelled) setLoaded((n) => n + 1);
+			},
+			(e: unknown) => {
+				if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e));
+			},
+		);
+		return () => {
+			cancelled = true;
+		};
+	}, [chart, attempt]);
+	const result = useMemo(() => {
+		if (chart === undefined || !ready) return null;
+		void attempt;
+		void fontEpoch;
+		void loaded;
+		return renderMermaid(chart, fontFamily, idPrefix, maxWidth);
+	}, [chart, ready, fontFamily, fontEpoch, idPrefix, attempt, loaded, maxWidth]);
+	const error = result ? result.error : chart !== undefined ? loadError : null;
+	return {
+		svg: result?.svg ?? null,
+		error,
+		loading: chart !== undefined && result === null && error === null,
+		retry: () => setAttempt((a) => a + 1),
+	};
+}
+
 /** The diagram focus: the chart at natural size inside a pan/zoom viewport
  *  (the plan popup's fit-floor semantics — fitGraphView/zoomedGraphView in
- *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart (mermaid
- *  ids are per-render), not the injected inline svg. FIGURE MODE
+ *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart through
+ *  useDiagram (a per-instance idPrefix avoids svg id collisions with the
+ *  inline copy), not the injected inline svg. FIGURE MODE
  *  (2026-10-07): pass a raw `svg` instead of a mermaid `chart` — the same
  *  shell then focuses a figure card's svg on a white stage, with the
  *  caller's invert state carried over (the filter rides the white stage,
@@ -89,35 +202,14 @@ export function MermaidOverlay({
 	onClose: () => void;
 }) {
 	// ── chart render (own instance, own ids); figure mode uses the raw svg ──
-	const [svg, setSvg] = useState<string | null>(rawSvg ?? null);
-	const [error, setError] = useState<string | null>(null);
-	const [attempt, setAttempt] = useState(0);
-	const { resolvedMode } = useAppearance();
-	useEffect(() => {
-		if (rawSvg !== undefined) {
-			setSvg(rawSvg);
-			setError(null);
-			return;
-		}
-		if (chart === undefined) return;
-		let cancelled = false;
-		setSvg(null);
-		setError(null);
-		renderMermaid(chart, resolvedMode)
-			.then((s) => {
-				if (!cancelled) setSvg(s);
-			})
-			.catch((e) => {
-				if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [rawSvg, chart, attempt, resolvedMode]);
+	const dialogRef = useRef<HTMLDivElement>(null);
+	const chartId = useId();
+	const diagram = useDiagram(rawSvg === undefined ? chart : undefined, dialogRef, `ov-${chartId}`);
+	const svg = rawSvg !== undefined ? rawSvg : diagram.svg;
+	const error = rawSvg !== undefined ? null : diagram.error;
 
 	// The back gesture (Android back, iOS edge swipe) closes the overlay.
 	useBackDismiss(true, onClose);
-	const dialogRef = useRef<HTMLDivElement>(null);
 	useModal(dialogRef, true, "session");
 
 	// Esc closes — claimed at the document level (THE ONE-ESC LAW, owner
@@ -287,7 +379,7 @@ export function MermaidOverlay({
 			>
 				{error ? (
 					<div className="flex h-full items-center justify-center p-4">
-						<MermaidError chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
+						<MermaidError chart={chart ?? ""} error={error} retry={diagram.retry} />
 					</div>
 				) : svg ? (
 					<>

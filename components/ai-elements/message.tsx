@@ -346,8 +346,9 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 //
 // MERMAID is app-owned since the chrome-melt wave (2026-09-19): the md-blocks
 // `code` override intercepts mermaid fences and renders via
-// components/mermaid-render.ts — streamdown's internal mermaid machinery
-// (the plugin entry + the `mermaid` prop) is retired with it.
+// components/mermaid-render.ts (pele since upstream bd74d9d4) — streamdown's
+// internal mermaid machinery (the plugin entry + the `mermaid` prop) is
+// retired with it.
 export const streamdownPlugins = {
   cjk: {
     ...cjk,

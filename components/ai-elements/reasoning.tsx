@@ -202,7 +202,7 @@ export type ReasoningContentProps = ComponentProps<
   children: string;
 };
 
-// Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
+// Shares message.tsx's Streamdown config (math delimiters, diagrams,
 // remark-breaks) — reasoning renders the same contract as message text.
 
 export const ReasoningContent = memo(
