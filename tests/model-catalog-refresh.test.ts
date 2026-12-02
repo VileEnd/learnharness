@@ -118,3 +118,12 @@ test("the daily refresh respects the switch", async () => {
 	assert.equal(await catalog.runScheduledModelRefresh(), "unchanged");
 	assert.equal(urls.length, 1);
 });
+
+test("a legacy Qwen regional key still asks for both plans of its region", () => {
+	process.env.QWEN_TOKEN_PLAN_CN_API_KEY = "test-qwen-regional-key";
+	try {
+		assert.deepEqual(catalog.refreshProviders(), ["openai", "qwen-token-plan-cn", "qwen-token-plan-individual-cn"]);
+	} finally {
+		delete process.env.QWEN_TOKEN_PLAN_CN_API_KEY;
+	}
+});
