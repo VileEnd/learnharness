@@ -96,7 +96,7 @@ export function WorkSubmissionCard({ data, chatId }: { data: WorkSubmissionData;
 	return (
 		<div data-testid="work-submission-card">
 			<DrawingThumb chatId={chatId} drawingId={data.drawingId} />
-			{data.text.trim().length > 0 && <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} defaultOpen />}
+			{data.text.trim().length > 0 && <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} />}
 		</div>
 	);
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { SentAttachments } from "@/components/attachments";
-import { useState } from "react";
 import { ConfidenceRail } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
 import { ThinkingBlock } from "@/components/thinking-block";
+import { useDisclosure } from "@/components/disclosure-store";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
@@ -26,7 +26,7 @@ const FILLED_IN_TABLE = /^\s*(?:\*\*)?Filled in:?(?:\*\*)?\s*\n+(?:\s*\|.*(?:\n|
 
 export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionAnswerData; input?: unknown }) {
 	const answer = answerForPresentation(savedAnswer, input);
-	const [whyOpen, setWhyOpen] = useState(false); // the tucked explanation (predictions, owner 2026-10-03)
+	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
 	if (answer.dismissed) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
@@ -72,7 +72,7 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 		    ThinkingBlock, instead of an inset inside the answer. Same muted
 		    rail as before; the label is now plain "Your thinking". */}
 		{answer.readingThinking && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking} defaultOpen />
+			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking} />
 		)}
 		<SentAttachments refs={readAttachmentRefs(answer.readingAttachments)} className="mb-1" />
 		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
@@ -267,9 +267,10 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 			    else; py-2 stays for vertical air. */}
 			{isQuiz && answer.explanation && (
 				/* The TUCKED explanation — ALL questions (owner, 2026-10-07): the
-				   verdict shows, the explanation sits collapsed behind the Why
-				   toggle — viewable, never center stage. Identical to the
-				   prediction pattern it generalizes (owner, 2026-10-03). */
+				   verdict shows, the explanation sits behind the Why toggle —
+				   viewable, never center stage, unless Appearance → Start
+				   expanded opens it; Mod+Y opens or closes every Why. Identical
+				   to the prediction pattern it generalizes (owner, 2026-10-03). */
 				<div className="mt-2" data-testid="tucked-explanation">
 					<button
 						type="button"

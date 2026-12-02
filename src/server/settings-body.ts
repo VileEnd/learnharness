@@ -19,6 +19,7 @@ import type {
 	AppearanceSettings,
 	BackgroundModelRole,
 	CompactionSettings,
+	DisclosureKind,
 	DocumentsSettings,
 	DictationSettings,
 	GeneralSettings,
@@ -26,7 +27,7 @@ import type {
 	ModelsSettings,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { TURN_SPEND_CAP_MAX_USD, TURN_SPEND_CAP_MIN_USD, QUIZ_MECHANICS, BACKGROUND_MODEL_ROLES, COMPACTION_THRESHOLD_FLOOR, EMBEDDING_MODEL_PATTERN, EXTRACTION_CHUNK_TOKENS_FLOOR, EXTRACTION_DIGEST_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { TURN_SPEND_CAP_MAX_USD, TURN_SPEND_CAP_MIN_USD, QUIZ_MECHANICS, BACKGROUND_MODEL_ROLES, COMPACTION_THRESHOLD_FLOOR, DISCLOSURE_KINDS, EMBEDDING_MODEL_PATTERN, EXTRACTION_CHUNK_TOKENS_FLOOR, EXTRACTION_DIGEST_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { INTERACTIVE_FORMATS } from "../core/exercise-core.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
@@ -267,7 +268,7 @@ export const STALE_APPEARANCE_ERROR =
 
 /** appearance: { theme?, colors?: { <themeId>: { <colour>: hex|null } },
  *  fontFamily?, proseFontSize?, sessionNameSerif?, compactSessionList?,
- *  transcriptMaxWidth? (absent = Full), mdRendering? }. A v1
+ *  transcriptMaxWidth? (absent = Full), mdRendering?, expandByDefault? }. A v1
  *  key (`background`, `mode`, `mdRendering.boldColor/italicColor`) is a 400
  *  asking for a reload. A colour set for a theme id this build does not
  *  know (a newer build's) passes through untouched when it is an object. */
@@ -362,6 +363,19 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			rendering.headingWeight = md.headingWeight;
 		}
 		if (Object.keys(rendering).length) settings.mdRendering = rendering;
+	}
+	if (raw.expandByDefault !== undefined) {
+		const stored = asRecord(raw.expandByDefault);
+		if (!stored) return { ok: false, error: "expandByDefault must be an object" };
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const [kind, open] of Object.entries(stored)) {
+			if (!(DISCLOSURE_KINDS as readonly string[]).includes(kind)) {
+				return { ok: false, error: `unknown expandByDefault kind "${kind}" (supported: ${DISCLOSURE_KINDS.join(", ")})` };
+			}
+			if (typeof open !== "boolean") return { ok: false, error: `expandByDefault.${kind} must be a boolean` };
+			expandByDefault[kind as DisclosureKind] = open;
+		}
+		settings.expandByDefault = expandByDefault;
 	}
 	return { ok: true, settings };
 }

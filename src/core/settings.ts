@@ -34,6 +34,7 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { isThemeChoice, THEME_COLOR_KEYS, THEME_IDS, type AppearanceColorOverrides, type ThemeChoice, type ThemeColorOverrides } from "./themes.ts";
+import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump.
@@ -407,6 +408,18 @@ export interface MdRenderingSettings {
 	// v1's boldColor/italicColor are Default's `bold`/`italic` overrides since v2.
 }
 
+/** The collapsible blocks whose starting state Appearance → Start expanded
+ *  sets (`expandByDefault` is the factory value) and whose chat shortcut
+ *  flips every block of the kind for the page load (upstream 93b00b7d). */
+export const DISCLOSURES = {
+	userThinking: { expandByDefault: true, action: "toggle-user-thinking", label: "Your thinking" },
+	why: { expandByDefault: false, action: "toggle-why", label: "Why explanations" },
+	agentThinking: { expandByDefault: false, action: "toggle-agent-thinking", label: "Agent thinking" },
+} as const satisfies Record<string, { expandByDefault: boolean; action: KeyAction; label: string }>;
+
+export type DisclosureKind = keyof typeof DISCLOSURES;
+export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
+
 /** Appearance settings — theme, colour overrides, type, markdown emphasis. */
 export interface AppearanceSettings {
 	/** The theme choice (core/themes.ts): "default" (dark), "ivory" (light)
@@ -435,6 +448,9 @@ export interface AppearanceSettings {
 	 *  dock's own width, so the dock always fits inside the cap. */
 	transcriptMaxWidth?: number;
 	mdRendering?: MdRenderingSettings;
+	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
+	 *  factory value (your thinking open, Why and agent thinking closed). */
+	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
 }
 
 /** Transcript width bounds (rem). The minimum is the question dock's width
@@ -590,6 +606,7 @@ export interface FactorySettings {
 		mdRendering: {
 			headingWeight: number;
 		};
+		expandByDefault: Record<DisclosureKind, boolean>;
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
@@ -609,6 +626,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		mdRendering: { headingWeight: 900 },
+		expandByDefault: Object.fromEntries(
+			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
+		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, extractionDigestTokens: 8000 },
 	compaction: { thresholdTokens: 150_000 },
@@ -813,6 +833,16 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 		out.transcriptMaxWidth = clampTranscriptWidth(raw.transcriptMaxWidth);
 	}
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
+	// Known kinds with boolean values only; anything else drops (= factory).
+	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
+		const stored = raw.expandByDefault as Record<string, unknown>;
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const kind of DISCLOSURE_KINDS) {
+			const open = boolOrDrop(stored[kind]);
+			if (open !== undefined) expandByDefault[kind] = open;
+		}
+		out.expandByDefault = expandByDefault;
+	}
 	return out;
 }
 

@@ -33,6 +33,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 	useSyncExternalStore,
 } from "react";
@@ -41,6 +42,7 @@ import {
 	chromeColors,
 	colorSchemeOf,
 	DEFAULT_THEME,
+	DISCLOSURE_KINDS,
 	effectiveColors,
 	renderedModeOf,
 	resolveAppearance,
@@ -52,6 +54,7 @@ import {
 	type ThemeChoice,
 	type ThemeColors,
 } from "@/src/core";
+import { applyExpandByDefault } from "@/components/disclosure-store";
 
 export { BUNDLED_READING_FONTS, resolveAppearance } from "@/src/core";
 
@@ -141,6 +144,17 @@ export function AppearanceProvider({
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		setDelta(next);
 	}, []);
+
+	// A changed Start expanded switch becomes the state of every block of
+	// its kind, replacing any keyboard toggle of that kind.
+	const expandByDefault = useMemo(() => resolveAppearance(delta).expandByDefault, [delta]);
+	const appliedExpandRef = useRef(expandByDefault);
+	useEffect(() => {
+		for (const kind of DISCLOSURE_KINDS) {
+			if (expandByDefault[kind] !== appliedExpandRef.current[kind]) applyExpandByDefault(kind, expandByDefault[kind]);
+		}
+		appliedExpandRef.current = expandByDefault;
+	}, [expandByDefault]);
 
 	const value = useMemo(() => {
 		const activeTheme = themeForMode(resolvedMode);

@@ -24,6 +24,7 @@
  */
 
 import { FACTORY_SETTINGS, type AppearanceSettings } from "./settings.ts";
+import { resolveExpandByDefault } from "./settings-resolution.ts";
 import { DEFAULT_THEME, IVORY_THEME, themeVars, type Theme } from "./themes.ts";
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
@@ -40,6 +41,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		mdRendering: {
 			headingWeight: delta?.mdRendering?.headingWeight ?? f.mdRendering.headingWeight,
 		},
+		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
 }
 

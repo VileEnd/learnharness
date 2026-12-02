@@ -71,8 +71,16 @@ second pillar of input).
 | Jump to graph (home) | ⌘G | router.push in keyboard-shortcuts.tsx |
 | New session | ⌘N | router.push in keyboard-shortcuts.tsx |
 | Rename session | F2 | `lh:kbd-rename-session` (chat.tsx) |
+| Toggle all your thinking | ⌘T | `lh:kbd-toggle-user-thinking` (chat.tsx → disclosure-store.ts) |
+| Toggle all Why | ⌘Y | `lh:kbd-toggle-why` (chat.tsx → disclosure-store.ts); outside a chat, or with a dialog open, the key stays the field's redo |
+| Toggle all agent thinking | Unbound | `lh:kbd-toggle-agent-thinking` (chat.tsx → disclosure-store.ts); assign a key in Settings → Keyboard |
 | Cheat sheet | ? | keyboard-shortcuts.tsx |
 | Find (graph: node search; scoped to the chains view while it is open) | ⌘F | `lh:kbd-find` (graph-view.tsx, chain-table.tsx; chat transcript search rides the same event when that feature lands) |
+
+The three toggles set every block of their kind for the current page load
+only; a reload returns each block to Settings → Appearance → Start expanded
+(your thinking open, Why and agent thinking closed by default). An action with
+no binding reads "Unbound" in Settings → Keyboard and the cheat sheet.
 
 ## Keyboard layouts
 

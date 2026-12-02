@@ -29,11 +29,14 @@ import type { SearchEngineId } from "./search.ts";
 import { IMPLEMENTED_FORMATS, INTERACTIVE_FORMATS, type InteractiveFormat } from "./exercise-core.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
+	DISCLOSURE_KINDS,
 	FACTORY_SETTINGS,
 	MODEL_SLOTS,
 	ROLE_SLOT,
 	resolveTurnSpendCap,
 	type AgentSettings,
+	type AppearanceSettings,
+	type DisclosureKind,
 	type QuizMechanic,
 	type BackgroundModelRole,
 	type FactorySettings,
@@ -70,6 +73,12 @@ export interface EffectiveModelSpec {
 
 /** The concrete appearance view — same shape as the factory's. */
 export type EffectiveAppearance = FactorySettings["appearance"];
+
+/** Every DISCLOSURES kind resolved: the stored value, else the factory's. */
+export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefault"]): Record<DisclosureKind, boolean> {
+	const factory = FACTORY_SETTINGS.appearance.expandByDefault;
+	return Object.fromEntries(DISCLOSURE_KINDS.map((kind) => [kind, stored?.[kind] ?? factory[kind]])) as Record<DisclosureKind, boolean>;
+}
 
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
@@ -232,6 +241,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			mdRendering: {
 				headingWeight: md.headingWeight ?? factoryMd.headingWeight,
 			},
+			expandByDefault: resolveExpandByDefault(appearance.expandByDefault),
 		},
 		graph: {
 			// Wave 7 collapse (owner ruling 2026-09-23): the master switch ONLY —
