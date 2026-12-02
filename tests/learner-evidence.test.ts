@@ -161,6 +161,7 @@ describe("unattributedItems", () => {
 		const rows = [{ chatId: "c1", toolCallId: "q4", conceptIds: [], at: "t" }];
 		assert.deepEqual(unattributedItems(c, rows).map((i) => i.toolCallId), ["q1"]);
 		assert.deepEqual(unattributedItems(chat("p", [...problem("a"), ...conclude("b", "solved")], "practice"), []), []);
+		assert.deepEqual(unattributedItems(chat("n", quiz("q1", { pick: 1 }), "notes"), []), []);
 	});
 
 	it("an item whose linked concepts all died needs linking again; a live link or an empty row stays final", () => {

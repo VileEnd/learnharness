@@ -9,6 +9,11 @@ export function isNotesKind(kind: ChatKind | undefined): boolean {
 	return kind === "notes";
 }
 
+/** Whether sessions of this kind feed the knowledge graph (extraction, attribution). Practice and notes do not. */
+export function writesGraph(kind: ChatKind | undefined): boolean {
+	return kind !== "practice" && kind !== "notes";
+}
+
 const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**

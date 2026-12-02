@@ -59,7 +59,7 @@ import { composeInstructions } from "../agent/teacher-agent.ts";
 import { awaitCompaction, compactionInFlight, ensureCompacted, kickCompaction, effectiveThresholdTokens } from "./compaction.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
-import { isNotesKind } from "../core/notes-canvas.ts";
+import { isNotesKind, writesGraph } from "../core/notes-canvas.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
 import { asAgentMessages } from "../core/native-messages.ts";
 import {
@@ -813,7 +813,7 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if (record.kind !== "practice" && !isNotesKind(record.kind) && extractionEnabled(effective.graph)) {
+				if (writesGraph(record.kind) && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
@@ -821,7 +821,7 @@ export async function handleChatInput(
 				}
 				// Graded questions of this session that still need their concepts:
 				// linked by searching the whole library, so independent of extraction.
-				if (record.kind !== "practice" && !isNotesKind(record.kind)) triggerAttribution(attribution, chatId);
+				if (writesGraph(record.kind)) triggerAttribution(attribution, chatId);
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
 				// persistTurn has landed the turn's messages, apply it against

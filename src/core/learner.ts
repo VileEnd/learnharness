@@ -34,6 +34,7 @@ import type {
 import { resolveTargetId } from "./chains.ts";
 import type { GraphNode } from "./contracts/graph.ts";
 import { coverageOf } from "./coverage.ts";
+import { writesGraph } from "./notes-canvas.ts";
 import { healGradeArguments } from "./grade-heal.ts";
 import { PRACTICE_CONCLUDE_TOOL, problemInputForConclude, WORK_TOOLS, workSubmissionsOf, type LhMessage } from "./native-messages.ts";
 import { normalizeQuizType, type QuestionAnswerData } from "./question-core.ts";
@@ -458,7 +459,7 @@ export function unattributedItems(
 	liveNodes?: ReadonlySet<string>,
 	nodes?: TagNodes,
 ): GradedItem[] {
-	if (chat.kind === "practice") return [];
+	if (!writesGraph(chat.kind)) return [];
 	const counts = (r: AttributionRow) => !liveNodes || r.conceptIds.length === 0 || r.conceptIds.some((id) => liveNodes.has(id));
 	const done = new Set(attributions.filter(counts).map((r) => attributionKey(r.chatId, r.toolCallId)));
 	return gradedItems(chat, nodes).filter(

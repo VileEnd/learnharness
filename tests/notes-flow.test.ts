@@ -8,12 +8,10 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
-import type { PiEngine } from "../src/agent/models.ts";
-import { observeStream } from "../src/agent/request-log.ts";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { addProviderSource } from "../src/agent/models.ts";
 import { setRequestSink } from "../src/agent/request-log.ts";
-import { createNotesAgent } from "../src/agent/teacher-agent.ts";
-import { NOTES_BOARD_ID, SERVER_EVENT_TYPES, subscribe } from "../src/core/index.ts";
+import { NOTES_BOARD_ID, SERVER_EVENT_TYPES, subscribe, writesGraph } from "../src/core/index.ts";
 import type { RequestLogLine } from "../src/core/contracts/usage.ts";
 import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
@@ -50,28 +48,6 @@ function post(chatId: string, input: unknown): Request {
 	});
 }
 
-async function drainTurn(req: Request, factory: Parameters<typeof handleChatRequest>[1]): Promise<void> {
-	const cloned = req.clone();
-	const ack = await handleChatRequest(req, factory);
-	if (ack.status !== 200) assert.fail(`expected 200 ack, got ${ack.status}: ${await ack.text()}`);
-	const { chatId } = (await cloned.json()) as { chatId: string };
-	const handle = runningTurn(chatId);
-	if (handle) await new Response(handle.subscribe()).text();
-}
-
-function notesFactory(chatId: string, engine: PiEngine, onBoardChanged: () => void): Parameters<typeof handleChatRequest>[1] {
-	return (opts) =>
-		createNotesAgent(
-			{ chatId, chatStore, drawingStore, onBoardChanged, libraryRoot: "/nonexistent-library" },
-			{ engine, messages: opts.messages },
-		);
-}
-
-function scripted(steps: FauxResponseStep[]): PiEngine {
-	const faux = createFauxCore({});
-	faux.setResponses(steps);
-	return { engine: undefined, model: faux.getModel(), streamFn: faux.streamSimple } as unknown as PiEngine;
-}
 
 describe("notes flow", () => {
 	it("POST /api/chats with kind notes creates the record and starts no turn", async () => {
@@ -93,67 +69,55 @@ describe("notes flow", () => {
 		assert.equal(runningTurn(id), undefined);
 	});
 
-	it("a canvas_write turn adds an AI object, emits board-changed, and persists", async () => {
-		const chat = createNotesChat("Test: notes write");
-		const events: string[] = [];
-		const off = subscribe((e) => {
-			if (e.type === "board-changed") events.push((e as { chatId: string }).chatId);
-		});
-		const engine = scripted([
-			() =>
-				fauxAssistantMessage(
-					[fauxToolCall("canvas_write", { blocks: [{ type: "text", source: "Hello board" }] }, { id: "call-w1" })],
-					{ stopReason: "toolUse" },
-				),
-			() => fauxAssistantMessage([fauxText("Added a note.")]),
-		]);
-		try {
-			await drainTurn(post(chat.id, { type: "text", text: "put a hello on the board" }), notesFactory(chat.id, engine, () => events.push(chat.id)));
-		} finally {
-			off();
-		}
-		const draft = drawingStore.readDraft(chat.id, NOTES_BOARD_ID);
-		assert.equal(draft?.scene.objects.length, 1);
-		assert.ok(events.includes(chat.id));
-		const messages = chatStore.getChat(chat.id)!.messages;
-		assert.ok(messages.some((m) => (m as { role?: string }).role === "toolResult" && (m as { toolName?: string }).toolName === "canvas_write"));
-		assert.ok(messages.some((m) => JSON.stringify((m as { content?: unknown }).content).includes("Added a note.")));
-	});
-
 	it("board-changed is part of the event vocabulary the SSE channel wires", () => {
 		assert.ok((SERVER_EVENT_TYPES as readonly string[]).includes("board-changed"));
 	});
 
-	it("a long notes turn never reaches the graph (no extraction, no attribution)", async () => {
-		const chat = createNotesChat("Test: notes no extraction");
-		const long = "A long explanation. ".repeat(2000);
-		const engine = scripted([() => fauxAssistantMessage([fauxText(long)])]);
-		await drainTurn(post(chat.id, { type: "text", text: "explain at length" }), notesFactory(chat.id, engine, () => {}));
-		const { stores } = await import("../src/server/stores.ts");
-		assert.deepEqual(stores.graphStore.readCoverage().filter((c: { chatId?: string }) => c.chatId === chat.id), []);
-	});
-
-	it("the request log line of a notes call carries chatKind notes", async () => {
+	it("the handler's own notes branch: canvas_write lands an AI object, board-changed fires, the log line says notes", async () => {
+		const faux = fauxProvider({ provider: "faux-notes" });
+		faux.setResponses([
+			() => fauxAssistantMessage([fauxToolCall("canvas_write", { blocks: [{ type: "text", source: "Hello board" }] }, { id: "w1" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxText("Added.")]),
+		]);
+		addProviderSource({
+			id: "faux-notes",
+			sync: (m) => {
+				if (!m.getModel("faux-notes", faux.models[0]!.id)) m.setProvider(faux.provider);
+			},
+			isCustom: () => false,
+			isPriced: () => false,
+		});
+		const chat = chatStore.createChat("t", "notes");
+		createdChats.push(chat.id);
+		chatStore.saveSettings(chat.id, { model: { provider: "faux-notes", id: faux.models[0]!.id } });
+		const events: string[] = [];
+		const off = subscribe((e) => {
+			if (e.type === "board-changed") events.push((e as { chatId: string }).chatId);
+		});
 		const lines: RequestLogLine[] = [];
 		setRequestSink((l) => lines.push(l));
 		try {
-			const faux = createFauxCore({});
-			faux.setResponses([() => fauxAssistantMessage([fauxText("hi")])]);
-			const model = faux.getModel();
-			const stream = observeStream(faux.streamSimple(model, { messages: [] } as never), {
-				purpose: "notes",
-				chatId: "chat_x",
-				chatKind: "notes",
-				provider: model.provider,
-				model: model.id,
-				startedAt: Date.now(),
-			});
-			for await (const _ of stream) void _;
+			const ack = await handleChatRequest(post(chat.id, { type: "text", text: "hi" }));
+			if (ack.status !== 200) assert.fail(`${ack.status} ${await ack.text()}`);
+			const h = runningTurn(chat.id);
+			if (h) await new Response(h.subscribe()).text();
 		} finally {
+			off();
 			setRequestSink(null);
 		}
-		assert.equal(lines.length, 1);
-		assert.equal(lines[0]!.chatKind, "notes");
-		assert.equal(lines[0]!.category, "teaching");
+		assert.deepEqual(events, [chat.id]);
+		const objects = drawingStore.readDraft(chat.id, NOTES_BOARD_ID)?.scene.objects ?? [];
+		assert.equal(objects.length, 1);
+		assert.equal((objects[0] as { by?: string }).by, "ai");
+		const mine = lines.filter((l) => l.chatId === chat.id);
+		assert.ok(mine.length > 0);
+		assert.ok(mine.every((l) => l.chatKind === "notes" && l.purpose === "notes"));
+	});
+
+	it("writesGraph is false for practice and notes only", () => {
+		assert.equal(writesGraph(undefined), true);
+		assert.equal(writesGraph("teach"), true);
+		assert.equal(writesGraph("practice"), false);
+		assert.equal(writesGraph("notes"), false);
 	});
 });
