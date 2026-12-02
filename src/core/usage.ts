@@ -58,6 +58,8 @@ export function categoryOf(purpose: string, chatKind?: "teach" | "practice" | "n
 			return "teaching";
 		case "practice":
 			return "practice";
+		case "notes":
+			return "teaching";
 		case "compaction":
 			return chatKind === "practice" ? "practice" : "teaching";
 		case "transcriber":
