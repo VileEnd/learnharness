@@ -312,7 +312,7 @@ export function ThinkingCard({ data, chatId }: { data: PracticeThinkingData; cha
 	return (
 		<>
 			{chatId && <DrawingThumb chatId={chatId} drawingId={data.drawingId} />}
-			{data.text.trim() !== "" && <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} defaultOpen />}
+			{data.text.trim() !== "" && <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} />}
 			{chatId && <SentAttachments chatId={chatId} refs={readAttachmentRefs(data.attachments)} className="mb-1" />}
 			{data.attempt && (
 				<div data-testid="thinking-attempt" className="mb-1 px-1 text-xs text-muted-foreground">
