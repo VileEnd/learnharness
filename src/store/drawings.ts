@@ -110,6 +110,8 @@ export const drawingStore: DrawingStore = {
 		const dir = chatDir(chatId);
 		if (!dir || !SAFE.test(callId)) throw new Error("invalid id");
 		const current = drawingStore.readDraft(chatId, callId);
+		// A draft file that exists but cannot be read (corrupt, or from a newer build) is never overwritten.
+		if (!current && fs.existsSync(path.join(dir, "drafts", `${callId}.json`))) return { ok: false, current: null };
 		if ((current?.rev ?? 0) !== baseRev) return { ok: false, current };
 		const rev = baseRev + 1;
 		writeAtomicBytes(path.join(dir, "drafts", `${callId}.json`), JSON.stringify({ rev, scene }));

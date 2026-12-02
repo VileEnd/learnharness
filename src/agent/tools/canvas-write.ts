@@ -57,7 +57,12 @@ export function canvasWriteTool(ctx: NotesToolContext): AgentTool<typeof canvasW
 				const added = placeBlocks(scene, blocks, newId);
 				const next: DrawingScene = { ...scene, objects: [...scene.objects, ...added] };
 				const w = ctx.drawingStore.writeDraft(ctx.chatId, NOTES_BOARD_ID, next, draft?.rev ?? 0);
-				if (!w.ok) continue;
+				if (!w.ok) {
+					if (w.current === null) {
+						return { content: [{ type: "text", text: "The canvas could not be read, so nothing was written." }], isError: true, details: null };
+					}
+					continue;
+				}
 				ctx.onBoardChanged();
 				const ids = added.map((o) => o.id);
 				return {

@@ -78,3 +78,55 @@ test("the notes prompt says Only add and never mentions probe_done", () => {
 	assert.match(p, /Only add/);
 	assert.doesNotMatch(p, /probe_done/);
 });
+
+test("notes ends no turn on any tool", async () => {
+	const { NOTES_TURN_ENDERS, turnEndersFor } = await import("../src/agent/teacher-agent.ts");
+	assert.deepEqual(NOTES_TURN_ENDERS, []);
+	assert.deepEqual(turnEndersFor("notes"), []);
+	assert.notDeepEqual(turnEndersFor("teacher"), []);
+});
+
+test("an unreadable board is never overwritten, by the store or by canvas_write", async () => {
+	const fs = await import("node:fs");
+	const path = await import("node:path");
+	const { PATHS } = await import("../config.ts");
+	const { chatId, ctx, changed } = setup();
+	drawingStore.writeDraft(chatId, NOTES_BOARD_ID, { version: 1, objects: [] }, 0);
+	const file = path.join(PATHS.drawings, chatId, "drafts", `${NOTES_BOARD_ID}.json`);
+	fs.writeFileSync(file, JSON.stringify({ rev: 2, scene: { version: 1, objects: [{ id: "x", type: "hologram" }] } }));
+	const before = fs.readFileSync(file);
+	assert.deepEqual(drawingStore.writeDraft(chatId, NOTES_BOARD_ID, { version: 1, objects: [] }, 0), { ok: false, current: null });
+	assert.deepEqual(fs.readFileSync(file), before);
+	const r = await run(canvasWriteTool(ctx), "call_abcdefgh", { blocks: [{ type: "text", source: "hi" }] });
+	assert.equal(r.isError, true);
+	assert.match(text(r), /could not be read, so nothing was written/);
+	assert.deepEqual(fs.readFileSync(file), before);
+	assert.equal(changed(), 0);
+});
+
+test("canvas_write retries after a concurrent write and keeps it", async () => {
+	const { chatId, ctx, changed } = setup();
+	const concurrent = { id: "u1", z: 0, type: "text" as const, x: 0, y: 0, w: 360, h: 40, source: "mine" };
+	let first = true;
+	const racing = {
+		...drawingStore,
+		writeDraft(c: string, id: string, scene: DrawingScene, baseRev: number) {
+			if (first) {
+				first = false;
+				drawingStore.writeDraft(c, id, { version: 1, objects: [concurrent] }, baseRev);
+			}
+			return drawingStore.writeDraft(c, id, scene, baseRev);
+		},
+	};
+	const r = await run(canvasWriteTool({ ...ctx, drawingStore: racing }), "call_racerace", { blocks: [{ type: "text", source: "added" }] });
+	assert.notEqual(r.isError, true);
+	const draft = drawingStore.readDraft(chatId, NOTES_BOARD_ID)!;
+	assert.equal(draft.rev, 2);
+	assert.equal(draft.scene.objects.length, 2);
+	assert.deepEqual(draft.scene.objects.find((o) => o.id === "u1"), concurrent);
+	const added = draft.scene.objects.find((o) => o.id === "ai_racerace_0")!;
+	assert.ok(added);
+	const a = added as { y: number; h: number };
+	assert.ok(a.y >= concurrent.y + concurrent.h, "placed below the concurrent object");
+	assert.equal(changed(), 1);
+});

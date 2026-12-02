@@ -215,16 +215,21 @@ function guardNoticeMessage(model: PiEngine["model"], text: string): AgentMessag
 
 /** Practice tools whose resolved call ends the turn (pose: the learner answers next). */
 const PRACTICE_TURN_ENDERS = ["problem"] as const;
+/** Notes: canvas_write and annotate never end a turn. */
+export const NOTES_TURN_ENDERS: readonly string[] = [];
+
+export function turnEndersFor(kind: AgentKind): readonly string[] {
+	return kind === "practice" ? PRACTICE_TURN_ENDERS : kind === "notes" ? NOTES_TURN_ENDERS : TEACH_TURN_ENDERS;
+}
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[]) {
-	// Practice never reaches the role fallback (the handler ALWAYS injects
-	// the session's conversation engine — practice rides the same
-	// conversation-spec resolution as teaching); the cast keeps AgentKind
-	// ("practice" is not a ModelRole) honest about that.
-	const engine = opts.engine ?? piEngineFor(kind as "prober" | "teacher"); // practice and notes always get the handler-injected engine
+	// Practice and notes never reach the role fallback (the handler ALWAYS injects
+	// the session's conversation engine); the cast keeps AgentKind ("practice" and
+	// "notes" are not ModelRoles) honest about that.
+	const engine = opts.engine ?? piEngineFor(kind as "prober" | "teacher");
 	// Practice poses end the turn the way questions do, mixed batch included
-	// (upstream 87b04cc idea). Later turn-ending tools join with one name here.
-	const stopper = makeQuestionStopper(kind === "practice" ? PRACTICE_TURN_ENDERS : TEACH_TURN_ENDERS);
+	// (upstream 87b04cc idea); notes has no turn-ending tool. Later turn-ending tools join with one name here.
+	const stopper = makeQuestionStopper(turnEndersFor(kind));
 	const guard = createTurnGuard({ spendCapUsd: opts.spendCapUsd, stepCost: opts.stepCost });
 	// RC9/RC10: at most one hidden re-prompt per turn (turn-nudge.ts).
 	const nudged = { used: false };
