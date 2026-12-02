@@ -82,7 +82,7 @@ export function sessionFoldersView(record: SessionFoldersRecord, liveChatIds: Re
 	return { folders: record.folders, assignments };
 }
 
-export type SessionKindFilter = "teach" | "all" | "practice";
+export type SessionKindFilter = "teach" | "all" | "practice" | "notes";
 
 export interface FolderGroup {
 	folder: SessionFolder;

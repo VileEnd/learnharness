@@ -3,7 +3,7 @@ import { chatCreateFailure } from "@/src/core";
 
 interface SessionCreation {
 	title: string;
-	kind?: "practice";
+	kind?: "practice" | "notes";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 	canvas?: true;
 }
@@ -34,7 +34,8 @@ export class SessionStarter {
 			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(OPENING_PROMPT_FAILURE);
 			this.created = { identity, id: result.id };
 		}
-		if (!stashOpeningPrompt(this.created.id, body.title)) throw new Error(OPENING_PROMPT_FAILURE);
+		// Notes are quiet until asked: the title names the session; no first message exists to deliver.
+		if (body.kind !== "notes" && !stashOpeningPrompt(this.created.id, body.title)) throw new Error(OPENING_PROMPT_FAILURE);
 		return `/chat/${this.created.id}`;
 	}
 }

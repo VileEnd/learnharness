@@ -8,7 +8,7 @@ import { okJson } from "@/components/ok-json";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import { DeleteFolderDialog } from "@/components/delete-folder-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { BrainIcon, ChevronLeftIcon, ChevronRightIcon, CheckIcon, DumbbellIcon, FolderIcon, FolderPlusIcon, LibraryIcon, MoreHorizontalIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { BrainIcon, ChevronLeftIcon, ChevronRightIcon, CheckIcon, DumbbellIcon, FolderIcon, FolderPlusIcon, LibraryIcon, MoreHorizontalIcon, NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { AccountLine } from "@/components/account-line";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
@@ -312,6 +312,9 @@ export function SessionRow({
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
 			    the teaching rows and reads cleaner. */}
+			{chat.kind === "notes" && (
+				<NotebookPenIcon className="size-3.5 shrink-0 text-muted-foreground-70" aria-label="Notes session" />
+			)}
 			{(chat.kind ?? "teach") === "practice" && (
 				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground-70" aria-label="Practice session" />
 			)}
@@ -810,6 +813,52 @@ function useFinePointer(): boolean {
 export type { SessionKindFilter } from "@/src/core";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
+/** The create doors, stacked: teaching keeps the original draft route, practice and notes carry their mode. */
+export function NewSessionDoors({ onTeach, onPractice, onNotes }: { onTeach: () => void; onPractice: () => void; onNotes: () => void }) {
+	const door = "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+	return (
+		<div className="mx-3 mb-2 flex flex-col gap-1.5">
+			<button type="button" data-testid="new-session" onClick={onTeach} className={door}>
+				<PlusIcon className="size-3" />
+				Teaching
+				<span className="sr-only">create a new teaching session</span>
+			</button>
+			<button type="button" data-testid="new-session-practice" onClick={onPractice} className={door}>
+				<DumbbellIcon className="size-3" />
+				Practice
+				<span className="sr-only">create a new practice session</span>
+			</button>
+			<button type="button" data-testid="new-session-notes" onClick={onNotes} className={door}>
+				<NotebookPenIcon className="size-3" />
+				New notes
+				<span className="sr-only">create a new notes session</span>
+			</button>
+		</div>
+	);
+}
+
+/** The kind filter, heading the list: the real modes first, "All" as the escape hatch. */
+export function KindFilterBar({ value, onChange }: { value: SessionKindFilter; onChange: (f: SessionKindFilter) => void }) {
+	return (
+		<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
+			{(["teach", "practice", "notes", "all"] as const).map((f) => (
+				<button
+					key={f}
+					type="button"
+					data-testid={`kind-filter-${f}`}
+					onClick={() => onChange(f)}
+					className={cn(
+						"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors pointer-coarse:min-h-9",
+						value === f ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{f === "teach" ? "Teaching" : f === "all" ? "All" : f === "notes" ? "Notes" : "Practice"}
+				</button>
+			))}
+		</div>
+	);
+}
+
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const { open, toggle, narrow, setOpen } = useSidebar();
@@ -821,7 +870,7 @@ function SessionsSidebar() {
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
-		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
+		if (stored === "teach" || stored === "all" || stored === "practice" || stored === "notes") setKindFilter(stored);
 	}, []);
 	const setFilter = useCallback((f: SessionKindFilter) => {
 		setKindFilter(f);
@@ -1252,28 +1301,7 @@ function SessionsSidebar() {
 				    half/half row): full-width rows read cleaner and give the
 				    labels room; teaching keeps the original draft route,
 				    practice carries its mode. */}
-				<div className="mx-3 mb-2 flex flex-col gap-1.5">
-					<button
-						type="button"
-						data-testid="new-session"
-						onClick={() => void newSession()}
-						className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<PlusIcon className="size-3" />
-						Teaching
-						<span className="sr-only">create a new teaching session</span>
-					</button>
-					<button
-						type="button"
-						data-testid="new-session-practice"
-						onClick={() => router.push("/chat/new?mode=practice")}
-						className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<DumbbellIcon className="size-3" />
-						Practice
-						<span className="sr-only">create a new practice session</span>
-					</button>
-				</div>
+				<NewSessionDoors onTeach={() => void newSession()} onPractice={() => router.push("/chat/new?mode=practice")} onNotes={() => router.push("/chat/new?mode=notes")} />
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground-70">Sessions</span>
@@ -1359,24 +1387,7 @@ function SessionsSidebar() {
 				    Practice / All — the real modes first, "All" as the escape
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
-				<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
-					{(["teach", "practice", "all"] as const).map((f) => (
-						<button
-							key={f}
-							type="button"
-							data-testid={`kind-filter-${f}`}
-							onClick={() => setFilter(f)}
-							className={cn(
-								"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors pointer-coarse:min-h-9",
-								kindFilter === f
-									? "bg-accent text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{f === "teach" ? "Teaching" : f === "all" ? "All" : "Practice"}
-						</button>
-					))}
-				</div>
+				<KindFilterBar value={kindFilter} onChange={setFilter} />
 
 				<div ref={listRef} className="flex-1 overflow-y-auto p-2">
 					{grouped === null ? (
