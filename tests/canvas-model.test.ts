@@ -75,10 +75,10 @@ describe("canvas tools follow the setting and the device only", () => {
 		const savedOa = process.env.OPENAI_API_KEY;
 		process.env.OPENAI_API_KEY = "test-key-presence-gate";
 		try {
-			const chat = chatWith(pose(), { model: { provider: "openai", id: "gpt-4" } });
+			const chat = chatWith(pose(), { model: { provider: "openai", id: "gpt-4.1" } });
 			const seen = await turn(chat.id, { type: "work-submit", workCallId: "w1", text: "x" });
 			assert.equal(seen.canvas, true);
-			assert.equal(seen.modelId, "gpt-4");
+			assert.equal(seen.modelId, "gpt-4.1");
 		} finally {
 			if (savedOa === undefined) delete process.env.OPENAI_API_KEY;
 			else process.env.OPENAI_API_KEY = savedOa;

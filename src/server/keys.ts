@@ -44,7 +44,6 @@ import {
 	AUTH_PROVIDER_KEYS,
 	AUTH_PROVIDER_ENV_VARS,
 	CUSTOM_PROVIDER,
-	PROVIDER_KEY_FALLBACKS,
 	type AuthKeyInfo,
 	type AuthKeyStatus,
 	genericProviderKeyGuard,
@@ -119,7 +118,7 @@ export function initAuthEnv(): void {
 		// Provider env vars are managed names too (provider-keys interlude):
 		// an env-exported OPENAI_API_KEY with a file copy gets honest shadow
 		// semantics, exactly like the curated vars.
-		...AUTH_PROVIDER_KEYS.map((p) => p.envVar),
+		...AUTH_PROVIDER_ENV_VARS,
 	]);
 	if (envKeysIgnored()) {
 		// THE FRESH-USER SWITCH: delete every managed env var (re-run on
@@ -221,7 +220,7 @@ export function keyValue(id: string): string | undefined {
 export function providerKeyPresent(provider: string): boolean {
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
 	if (!info) return true;
-	return [info.envVar, ...(PROVIDER_KEY_FALLBACKS[provider] ?? [])].some((name) => keyValue(name) !== undefined);
+	return keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
 }
 
 /**

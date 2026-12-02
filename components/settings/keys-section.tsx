@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { AUTH_KEYS, type AuthKeyStatus } from "@/src/core";
+import { AUTH_KEYS, type AuthKeyStatus, type AuthProviderInfo } from "@/src/core";
 import { SettingsGroup } from "./controls.tsx";
 import { ProviderMenuList } from "./model-menu.tsx";
 import { CustomEndpointSection } from "./custom-endpoint.tsx";
@@ -36,11 +36,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
-export interface ProviderKeyInfo {
-	id: string;
-	envVar: string;
-	label: string;
-}
+export type ProviderKeyInfo = AuthProviderInfo;
 
 /** A non-admin's rows carry only {id, present} (the server withholds the masked details). */
 interface KeysResponse {
@@ -84,7 +80,8 @@ export function classifyKeys(
 } {
 	const byId = new Map(statuses.map((s) => [s.id, s]));
 	const isTool = (id: string) => (TOOL_IDS as readonly string[]).includes(id);
-	const providerEnv = new Set((providers ?? []).map((p) => p.envVar));
+	const providerEnv = new Set((providers ?? []).flatMap(({ envVar, legacyEnvVar }) =>
+		legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
 	const synth = (id: string): AuthKeyStatus => ({
 		id,
 		info: null,
@@ -109,6 +106,17 @@ export function classifyKeys(
 		unknownRows,
 		addable: (providers ?? []).filter((p) => !byId.has(p.envVar)),
 	};
+}
+
+/** A stored provider row's label: the first provider riding that env var,
+ *  or, for a legacy shared Qwen Token Plan key (one var behind both plans
+ *  of a region), the region's name. Pure. */
+export function providerKeyLabel(id: string, providers: readonly ProviderKeyInfo[] | undefined): string | undefined {
+	if (providers?.some((p) => p.legacyEnvVar === id)) {
+		if (id === "QWEN_TOKEN_PLAN_API_KEY") return "Qwen Token Plan";
+		if (id === "QWEN_TOKEN_PLAN_CN_API_KEY") return "Qwen Token Plan CN";
+	}
+	return providers?.find((p) => p.envVar === id)?.label;
 }
 
 /** The minimal status line, e.g. "…ab12 · 64 chars" (" · env" marks an
@@ -438,7 +446,7 @@ export function KeysSection({
 				{providerRows.map((status) => (
 					<KeyTableRow
 						key={status.id}
-						label={providers?.find((p) => p.envVar === status.id)?.label ?? status.info?.label ?? status.id}
+						label={providerKeyLabel(status.id, providers) ?? status.info?.label ?? status.id}
 						docsUrl={status.info?.docsUrl}
 						status={status}
 						expanded={openRow === status.id}

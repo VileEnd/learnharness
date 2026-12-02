@@ -1,6 +1,6 @@
 {
 	"name": "learnharness",
-	"version": "0.90.2",
+	"version": "0.91.0",
 	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "VileEnd",
@@ -30,8 +30,8 @@
 		"dev:fresh": "bash scripts/dev-fresh.sh"
 	},
 	"dependencies": {
-		"@earendil-works/pi-agent-core": "1.6.0",
-		"@earendil-works/pi-ai": "1.6.0",
+		"@earendil-works/pi-agent-core": "1.7.0",
+		"@earendil-works/pi-ai": "1.7.0",
 		"@modelcontextprotocol/sdk": "1.32.1",
 		"@mozilla/readability": "^0.6.0",
 		"@radix-ui/react-use-controllable-state": "^1.2.6",
