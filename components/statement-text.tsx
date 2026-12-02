@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
  * pipeline, in the surface's own small type.
  *
  * This module is deliberately light. The renderer (Streamdown, KaTeX, the
- * code and math plugins, the mermaid loader) is about 0.7 MB of first-load
+ * code and math plugins, the diagram loader) is about 0.7 MB of first-load
  * JavaScript that the home page does not otherwise need (release 0.55.0 was a
  * bundle diet for exactly this page), and these texts only appear after a
  * click. So the renderer loads on demand (and is preloaded when the page is

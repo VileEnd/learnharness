@@ -11,10 +11,11 @@ import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { before, describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { MermaidError } from "../components/mermaid-error.tsx";
+import { loadDiagram } from "../components/mermaid-render.ts";
 import { transformMathDelimiters, healOverescapedCommands } from "../src/core/math-delims.ts";
 
 /** Render through MessageResponse in static mode (no streaming/remend artifacts). */
@@ -190,17 +191,45 @@ describe("render — line breaks (remark-breaks)", () => {
 });
 
 describe("render — mermaid", () => {
-	it("renders a mermaid fence as a diagram container, not a raw code block", () => {
-		// SSR renders the lazy chunk's Suspense skeleton (the diagram itself
-		// mounts client-side after hydration) — so assert on what must NOT
-		// happen: the mermaid language must not take the code-block path, and
-		// the chart source must not leak as visible code.
+	it("before a diagram type's code has loaded, the block is the skeleton (no source leak)", () => {
+		// The server never loads diagram code (loadDiagram runs in an effect),
+		// so server HTML is the skeleton and hydration matches it.
+		const html = render("```mermaid\nsequenceDiagram\nA->>B: hello\n```");
+		assert.ok(html.includes('aria-busy="true"'), "skeleton while loading");
+		assert.ok(!html.includes("sequenceDiagram"), "chart source is not leaked as text");
+	});
+});
+
+describe("render — mermaid (loaded)", () => {
+	before(() => loadDiagram('flowchart TD\nA["$$x$$"]'));
+
+	it("renders a mermaid fence synchronously as a Pele diagram container, not a raw code block", () => {
 		const html = render("```mermaid\ngraph TD\nA --> B\n```");
+		assert.ok(html.includes("pele-flowchart"), "diagram renders synchronously as Pele SVG");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
 		);
 		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
+	});
+
+	it("renders $$...$$ TeX labels synchronously via Temml MathML Core and falls back cleanly on invalid TeX", () => {
+		const valid = render('```mermaid\nflowchart TD\nA["$$\\frac{a}{b} + \\mathbb{R}^n$$"] -->|"$$x^2$$"| B["Done"]\n```');
+		assert.ok(valid.includes('class="pele-math"'), "diagram embeds Pele math foreignObject");
+		assert.ok(valid.includes('xmlns="http://www.w3.org/1998/Math/MathML"'), "emits XML-namespaced MathML Core");
+		assert.match(valid, /<mfrac[\s>]/, "renders fraction as MathML <mfrac>");
+		assert.ok(valid.includes("ℝ"), "renders \\mathbb{R} as MathML Core Unicode ℝ");
+		assert.ok(!valid.includes("$$"), "no raw $$ delimiters leak when TeX compiles");
+
+		const invalid = render('```mermaid\nflowchart TD\nA["$$\\unknowncmd{x}$$"] --> B["OK"]\n```');
+		assert.ok(invalid.includes("pele-flowchart"), "invalid TeX does not break diagram rendering");
+		assert.ok(invalid.includes("$$\\unknowncmd{x}$$"), "invalid TeX falls back to literal source");
+	});
+
+	it("an unparsable chart renders the house error card, not a diagram", () => {
+		const html = render("```mermaid\nflowchart TD\n  A[Unclosed --> B{{\n```");
+		assert.ok(html.includes('data-streamdown="mermaid-error"'), "error card");
+		assert.match(html, /Parse error/);
 	});
 
 	it("still renders ordinary code fences as code blocks (contrast)", () => {

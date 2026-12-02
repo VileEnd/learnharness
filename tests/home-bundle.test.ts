@@ -2,7 +2,7 @@
  * The home route's first load must not carry the markdown renderer.
  *
  * components/ai-elements/message.tsx pulls in Streamdown, its code and math
- * plugins, md-blocks, the session overlay and the mermaid loader: about 0.7 MB
+ * plugins, md-blocks, the session overlay and the diagram loader: about 0.7 MB
  * of first-load JavaScript that the home page does not need (release 0.55.0
  * was a bundle diet for this page). Home surfaces that show model text after a
  * click render it through components/statement-text.tsx, which loads the

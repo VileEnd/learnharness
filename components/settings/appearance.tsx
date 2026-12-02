@@ -13,9 +13,10 @@
  *     rendered here as a <style>: server-rendered into the first HTML, and
  *     re-rendered on every change. No inline style on <html> to clean up.
  *   - The rendered mode (light/dark) for the JavaScript renderers (graph
- *     canvas, mermaid, canvas inks, chart colours) is derived here: the
- *     choice, or the device's preference for Follow system, which switches
- *     live through matchMedia.
+ *     canvas, canvas inks, chart colours) is derived here: the choice, or
+ *     the device's preference for Follow system, which switches live
+ *     through matchMedia. (Chat diagrams need no mode: their colours are
+ *     --pele-* CSS tokens.)
  *   - The browser chrome (theme-color metas) follows.
  *
  * The provider is mounted at the ROOT LAYOUT level: the layout passes the
