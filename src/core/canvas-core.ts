@@ -12,14 +12,15 @@ import { healEncodedArguments } from "./argument-heal.ts";
 export type Brush = "pen" | "pencil" | "marker";
 export type ShapeKind = "line" | "arrow" | "rect" | "ellipse";
 
-export type StrokeObject = { id: string; z: number; type: "stroke"; brush: Brush; color: string; size: number; points: [number, number, number][] };
-export type ShapeObject = { id: string; z: number; type: "shape"; shape: ShapeKind; color: string; strokeWidth: number; x1: number; y1: number; x2: number; y2: number };
-export type BlockObject = { id: string; z: number; type: "text" | "markdown" | "latex"; x: number; y: number; w: number; h: number; source: string };
-export type TableObject = { id: string; z: number; type: "table"; x: number; y: number; w: number; h: number; cells: string[][] };
-export type ImageObject = { id: string; z: number; type: "image"; x: number; y: number; w: number; h: number; assetId: string };
+export type StrokeObject = { id: string; z: number; by?: "ai"; type: "stroke"; brush: Brush; color: string; size: number; points: [number, number, number][] };
+export type ShapeObject = { id: string; z: number; by?: "ai"; type: "shape"; shape: ShapeKind; color: string; strokeWidth: number; x1: number; y1: number; x2: number; y2: number };
+export type BlockObject = { id: string; z: number; by?: "ai"; type: "text" | "markdown" | "latex"; x: number; y: number; w: number; h: number; source: string };
+export type TableObject = { id: string; z: number; by?: "ai"; type: "table"; x: number; y: number; w: number; h: number; cells: string[][] };
+export type ImageObject = { id: string; z: number; by?: "ai"; type: "image"; x: number; y: number; w: number; h: number; assetId: string };
 export type TypedObject = BlockObject | TableObject | ImageObject;
 export type DrawingObject = StrokeObject | ShapeObject | TypedObject;
-export type DrawingScene = { version: 1; objects: DrawingObject[] };
+/** `dismissed` holds the annotate call ids the learner dismissed. */
+export type DrawingScene = { version: 1; objects: DrawingObject[]; dismissed?: string[] };
 export type Box = { x: number; y: number; w: number; h: number };
 
 export const MAX_OBJECTS = 20_000;
@@ -60,7 +61,8 @@ export function validateDrawingScene(raw: unknown): Result {
 		if (ids.has(o.id)) return { ok: false, error: `${at}.id "${o.id}" is duplicated` };
 		ids.add(o.id);
 		if (!num(o.z)) return { ok: false, error: `${at}.z must be a finite number` };
-		const base = { id: o.id, z: o.z };
+		if (o.by !== undefined && o.by !== "ai") return { ok: false, error: `${at}.by must be "ai" when present` };
+		const base = { id: o.id, z: o.z, ...(o.by === "ai" ? { by: "ai" as const } : {}) };
 		const t = o.type;
 		if (t === "stroke") {
 			if (typeof o.brush !== "string" || !BRUSHES.includes(o.brush)) return { ok: false, error: `${at}.brush is not a known brush` };
@@ -94,7 +96,9 @@ export function validateDrawingScene(raw: unknown): Result {
 			}
 		} else return { ok: false, error: `${at}.type "${String(t)}" is not a known object type` };
 	}
-	return { ok: true, scene: { version: 1, objects } };
+	if (raw.dismissed !== undefined && !(Array.isArray(raw.dismissed) && raw.dismissed.every((d) => typeof d === "string"))) return { ok: false, error: "dismissed must be an array of strings" };
+	const dismissed = raw.dismissed as string[] | undefined;
+	return { ok: true, scene: { version: 1, objects, ...(dismissed?.length ? { dismissed: [...dismissed] } : {}) } };
 }
 
 // ---- ids ----

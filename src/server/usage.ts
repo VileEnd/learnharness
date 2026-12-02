@@ -114,7 +114,7 @@ function splitModel(qualified: string): { provider: string; model: string } {
 interface LineOwner {
 	purpose: string;
 	chatId?: string;
-	chatKind?: "teach" | "practice";
+	chatKind?: "teach" | "practice" | "notes";
 }
 
 /** One imported line for one recorded call: tokens and time only (no
