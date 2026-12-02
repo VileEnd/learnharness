@@ -7,7 +7,7 @@ import { useBackDismiss } from "@/components/use-back-dismiss";
 import { isTopModal, useModal } from "@/components/ui/use-modal";
 import { useCoarsePointer } from "@/components/use-coarse-pointer";
 import { fitGraphView, fitZoomFor, pinchView, zoomedGraphView, type Pt, type Viewport } from "@/components/pan-zoom";
-import { diagramReady, loadDiagram, renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
+import { MERMAID_FONT_SIZE, NARROW_WIDTH, diagramReady, loadDiagram, renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
@@ -103,18 +103,48 @@ export function useChartFont(targetRef?: RefObject<Element | null>): { fontFamil
 	return state;
 }
 
+/** The column's width in chart px at the reference size (the width the em
+ *  cap lets a chart use), but only while it is narrower than NARROW_WIDTH —
+ *  otherwise undefined, so wide columns re-render nothing on resize. Read
+ *  from the enclosing `.lh-prose` (it outlives the skeleton/chart swap). */
+function useNarrowWidth(targetRef: RefObject<Element | null>, enabled: boolean): number | undefined {
+	const [width, setWidth] = useState<number | undefined>(undefined);
+	useEffect(() => {
+		const el = targetRef.current;
+		if (!enabled || !el || typeof ResizeObserver === "undefined") return;
+		const column = el.closest(".lh-prose") ?? el.parentElement ?? el;
+		const measure = () => {
+			// The current holder (the skeleton the effect saw may be gone).
+			const fs = Number.parseFloat(getComputedStyle(targetRef.current ?? column).fontSize);
+			const w = column.clientWidth;
+			if (!(fs > 0) || !(w > 0)) return;
+			const units = Math.floor(((w * MERMAID_FONT_SIZE) / fs) / 8) * 8;
+			setWidth(units < NARROW_WIDTH ? units : undefined);
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(column);
+		return () => ro.disconnect();
+	}, [targetRef, enabled]);
+	return enabled ? width : undefined;
+}
+
 /** One chart, rendered with pele (components/mermaid-render.ts) for the inline
  *  block and the overlay. The diagram type's code (and temml for TeX labels)
  *  loads on first use; until then `loading`. Once loaded the render is
  *  synchronous, so a source change replaces the svg in the same commit (no
  *  stale frame). `chart` undefined renders nothing. `idPrefix` keeps svg ids
- *  unique per instance. A failed chunk load shows as an error with retry. */
+ *  unique per instance. A failed chunk load shows as an error with retry.
+ *  `fitColumn` (the inline block) lets a wide chart flip direction in a
+ *  narrow column (useNarrowWidth); the overlay shows natural size. */
 export function useDiagram(
 	chart: string | undefined,
 	targetRef: RefObject<Element | null>,
 	idPrefix: string,
+	fitColumn = false,
 ): { svg: string | null; error: string | null; loading: boolean; retry: () => void } {
 	const { fontFamily, fontEpoch } = useChartFont(targetRef);
+	const maxWidth = useNarrowWidth(targetRef, fitColumn);
 	const [attempt, setAttempt] = useState(0);
 	const [loaded, setLoaded] = useState(0);
 	const [loadError, setLoadError] = useState<string | null>(null);
@@ -140,8 +170,8 @@ export function useDiagram(
 		void attempt;
 		void fontEpoch;
 		void loaded;
-		return renderMermaid(chart, fontFamily, idPrefix);
-	}, [chart, ready, fontFamily, fontEpoch, idPrefix, attempt, loaded]);
+		return renderMermaid(chart, fontFamily, idPrefix, maxWidth);
+	}, [chart, ready, fontFamily, fontEpoch, idPrefix, attempt, loaded, maxWidth]);
 	const error = result ? result.error : chart !== undefined ? loadError : null;
 	return {
 		svg: result?.svg ?? null,

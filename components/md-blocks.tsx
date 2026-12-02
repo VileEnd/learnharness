@@ -149,7 +149,7 @@ function MermaidInline({ chart }: { chart: string }) {
 	const holderRef = useRef<HTMLDivElement>(null);
 	const overlay = useSessionMermaid();
 	const incomplete = useIsCodeFenceIncomplete();
-	const { svg, error, retry } = useDiagram(incomplete ? undefined : chart, holderRef, `md-${chartId}`);
+	const { svg, error, retry } = useDiagram(incomplete ? undefined : chart, holderRef, `md-${chartId}`, true);
 	// The font-parity cap (owner rule, 2026-09-19): a chart may shrink to fit
 	// the column, but its text never renders larger than the session's own.
 	// The holder's cap is in `em` (natural svg width / the 16px base font)

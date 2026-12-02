@@ -506,6 +506,10 @@ body {
  * .pele-math so nothing leaks to global <math> elements. Uses OS OpenType
  * MATH fonts and inherits --pele-fg via currentColor. */
 .pele-math math {
+	/* KaTeX's scale (.katex is 1.21em), so diagram math matches the math
+	   in the prose around it. The measuring probe has this class too, so
+	   the label box is sized for it. */
+	font-size: 1.21em;
 	font-family: "Cambria Math", "STIXTwoMath-Regular", "STIX Two Math", "NotoSansMath-Regular", math;
 	font-style: normal;
 	font-weight: normal;

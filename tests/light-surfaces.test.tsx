@@ -12,7 +12,7 @@ import { before, describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { confidenceRailStyle } from "../components/confidence-rail.tsx";
-import { MERMAID_FONT_SIZE, PELE_RENDER_OPTIONS, loadDiagram, renderMermaid } from "../components/mermaid-render.ts";
+import { MERMAID_FONT_SIZE, NARROW_WIDTH, PELE_RENDER_OPTIONS, diagramFontSize, loadDiagram, renderMermaid } from "../components/mermaid-render.ts";
 import { CLUSTER_LIGHTNESS } from "../components/graph-canvas.ts";
 import { LhMark } from "../components/lh-mark.tsx";
 import { CATEGORY_COLORS, CATEGORY_ORDER } from "../components/usage/charts.tsx";
@@ -32,6 +32,33 @@ describe("confidence rail", () => {
 describe("chat diagrams (pele)", () => {
 	// The flowchart renderer and temml load on demand (mermaid-render.ts).
 	before(() => loadDiagram('flowchart LR\nA["$$x$$"]'));
+
+	it("body text is Mermaid's 16px: a base of 18 where pele draws the body at 7/8, 16 where labels are the base", () => {
+		for (const chart of ["sequenceDiagram\nA->>B: hi", "classDiagram\nclass A", 'pie\n"a" : 1', "gantt\ntitle T"]) {
+			assert.equal(diagramFontSize(chart), 18, chart);
+			assert.equal(Math.round(diagramFontSize(chart) * 0.875), MERMAID_FONT_SIZE);
+		}
+		for (const chart of ["flowchart TD\nA --> B", "stateDiagram-v2\n[*] --> A", "not a diagram"]) assert.equal(diagramFontSize(chart), MERMAID_FONT_SIZE, chart);
+	});
+
+	it("TeX labels typeset at display size (\\displaystyle), still inline <math>", () => {
+		const svg = renderMermaid('flowchart LR\nA["$$\\frac{a}{b}$$"]').svg ?? "";
+		assert.match(svg, /<mstyle[^>]*displaystyle="true"[^>]*>\s*<mfrac/);
+		assert.ok(!svg.includes('display="block"'));
+	});
+
+	it("a wide left-to-right flowchart turns top-to-bottom only in a narrow column", () => {
+		const wide = "flowchart LR\nA[Collect the raw observations] --> B[Normalise every unit] --> C[Fit the model] --> D[Check the posterior] --> E[Report the effects]";
+		const size = (maxWidth?: number) => {
+			const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(renderMermaid(wide, undefined, undefined, maxWidth).svg ?? "");
+			return { w: Number(m?.[1]), h: Number(m?.[2]) };
+		};
+		const natural = size();
+		assert.ok(natural.w > natural.h, "natural layout is wide");
+		assert.deepEqual(size(NARROW_WIDTH + 200), natural, "a desktop column keeps the natural layout");
+		const phone = size(340);
+		assert.ok(phone.h > phone.w, "a phone column gets the tall layout");
+	});
 
 	it("pins base fontSize, disabled external links/images, Temml trust/XSS safety, and house --pele-* tokens", () => {
 		assert.equal(PELE_RENDER_OPTIONS.fontSize, MERMAID_FONT_SIZE);

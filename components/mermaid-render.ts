@@ -22,9 +22,10 @@
  *   `\style`, `\class`, `\id`, `\data`) are disabled (`images: false`,
  *   `links: false`, `trust: false`); `%%{init}%%` theme directives are
  *   ignored in favor of house tokens.
- * - TeX math compiles with `displayMode: false` (inline-compact; display-only
- *   AMS environments, `\tag`, and `\label` stay disabled) and `maxSize: [25, 300]`
- *   (caps `\rule` dimensions). Pele matches `/\$\$(.+?)\$\$/g`, so paired `$$`
+ * - TeX math compiles with `displayMode: false` (display-only AMS
+ *   environments, `\tag`, and `\label` stay disabled) but under
+ *   `\displaystyle`, so fractions and limits are full size as in Mermaid,
+ *   and `maxSize: [25, 300]` (caps `\rule` dimensions). Pele matches `/\$\$(.+?)\$\$/g`, so paired `$$`
  *   in plain labels (e.g. currency) is treated as TeX.
  * - TeX math renders inside SVG `<foreignObject>` using OS OpenType MATH fonts
  *   (not portable to standalone SVG rasterizers such as resvg).
@@ -38,10 +39,32 @@
 import { detectType, load, registered, render, type MathMarkup, type TextMeasurer } from "pele/lazy";
 import type Temml from "temml";
 
-/** The chart's base font size (px) — pele sizes text relative to this, so
- *  the em display-width cap (md-blocks.tsx) divides by it to match the
- *  session's reading size at any scale. */
+/** The reference text size (px): a chart's text drawn at this size shows at
+ *  the session's reading size, because the em display-width cap
+ *  (md-blocks.tsx) divides the chart's natural width by it. */
 export const MERMAID_FONT_SIZE = 16;
+
+/** Diagram types whose body text (messages, members, legends, axis and task
+ *  labels) pele draws at 7/8 of its base size, keeping the base for titles
+ *  and headers. These get a base of 18, so the body text is 16 like
+ *  Mermaid's (Math.round(18 * 0.875) = 16) and follows the reading size; the
+ *  other types (flowchart, state, ER, mindmap, timeline…) draw their labels
+ *  at the base, so they keep 16. */
+const BODY_SMALLER_TYPES: ReadonlySet<string> = new Set([
+	"sequence", "class", "pie", "gantt", "gitGraph", "journey", "xychart", "quadrantChart",
+]);
+
+/** The pele `fontSize` for a chart: see BODY_SMALLER_TYPES. Pure. */
+export function diagramFontSize(chart: string): number {
+	const type = typeOf(chart);
+	return type !== null && BODY_SMALLER_TYPES.has(type) ? 18 : MERMAID_FONT_SIZE;
+}
+
+/** Below this available width (in chart px at the reference size) a wide
+ *  chart may flip direction (pele's autoDirection: a left-to-right flowchart
+ *  becomes top-to-bottom on a phone). Wider columns pass no maxWidth, so a
+ *  desktop layout is exactly pele's natural one. Pele's own breakpoint. */
+export const NARROW_WIDTH = 640;
 
 /** Fixed render options pinned by the host: falls back to `sans-serif` before
  *  mount (callers pass the live prose stack after mount), uses the 16px prose
@@ -52,6 +75,10 @@ export const PELE_RENDER_OPTIONS = {
 	images: false,
 	links: false,
 } as const;
+
+/** Labels typeset at display size: \displaystyle, not Temml's displayMode
+ *  (a block <math> with display-only environments). Exported for tests. */
+export const labelTex = (tex: string) => `\\displaystyle ${tex}`;
 
 const TEMML_OPTIONS = {
 	displayMode: false,
@@ -108,7 +135,12 @@ export async function loadDiagram(chart: string): Promise<void> {
 	await Promise.all([load(typeOf(chart)), math ? temmlPromise : null]);
 }
 
-function estimateMathSize(mathml: string, size: number): { width: number; height: number } {
+/** globals.css sets `.pele-math math` to KaTeX's 1.21em; the estimate
+ *  (no DOM to measure) assumes the same. */
+const MATH_SCALE = 1.21;
+
+function estimateMathSize(mathml: string, textSize: number): { width: number; height: number } {
+	const size = textSize * MATH_SCALE;
 	const visible = Array.from(mathml.replace(/<[^>]+>/g, "").trim()).length;
 	const rows = (mathml.match(/<mtr\b/g) ?? []).length;
 	const cells = (mathml.match(/<mtd\b/g) ?? []).length;
@@ -176,8 +208,10 @@ export function resolvedChartFont(el?: Element | null): string | undefined {
 
 /** Synchronously render one Mermaid-syntax chart source to an SVG string.
  *  Call after `loadDiagram(chart)` (see diagramReady): a type not loaded yet
- *  reports as an error, and TeX labels stay literal while temml is absent. */
-export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
+ *  reports as an error, and TeX labels stay literal while temml is absent.
+ *  `maxWidth` is the column's width in chart px at the reference size; it
+ *  matters only below NARROW_WIDTH. */
+export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: string, maxWidth?: number): DiagramRenderResult {
 	let probe: HTMLDivElement | null = null;
 	try {
 		const canMeasure = Boolean(fontFamily) && typeof document !== "undefined" && Boolean(document.body);
@@ -186,7 +220,7 @@ export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: str
 			if (!tml) return null;
 			let html: string;
 			try {
-				html = tml.renderToString(tex, TEMML_OPTIONS);
+				html = tml.renderToString(labelTex(tex), TEMML_OPTIONS);
 			} catch {
 				return null;
 			}
@@ -206,9 +240,15 @@ export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: str
 			return { html, ...estimateMathSize(html, size) };
 		};
 		const safePrefix = sanitizeIdPrefix(idPrefix);
-		const options = fontFamily
-			? { ...PELE_RENDER_OPTIONS, fontFamily, math, ...(safePrefix ? { idPrefix: safePrefix } : {}) }
-			: { ...PELE_RENDER_OPTIONS, measurer: SSR_MEASURER, math, ...(safePrefix ? { idPrefix: safePrefix } : {}) };
+		const options = {
+			...PELE_RENDER_OPTIONS,
+			fontSize: diagramFontSize(chart),
+			math,
+			...(fontFamily ? { fontFamily } : { measurer: SSR_MEASURER }),
+			...(safePrefix ? { idPrefix: safePrefix } : {}),
+			// Only a narrow column passes a width (see NARROW_WIDTH).
+			...(maxWidth !== undefined && maxWidth > 0 && maxWidth < NARROW_WIDTH ? { maxWidth, autoDirection: true } : {}),
+		};
 		const { svg } = render(chart, options);
 		return { svg, error: null };
 	} catch (error) {
