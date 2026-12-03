@@ -33,3 +33,7 @@ deploy/proxmox/terraform.tfstate.backup
 
 # Claude Code local state (agent worktrees)
 .claude/
+
+# Stryker (on demand: npm run test:mutation)
+.stryker-tmp/
+reports/mutation/

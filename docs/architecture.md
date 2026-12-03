@@ -469,6 +469,20 @@ Practice turns the graph into problem sets the learner reasons through out loud.
 
 ---
 
+## 7b. Notes — a learner-led canvas session (2026-12-03)
+
+Notes is a third chat kind (`ChatRecord.kind === "notes"`, `isNotesKind` in `src/core/notes-canvas.ts`) next to teach and practice. Its records are stamped schema `version: 2` (teach and practice stay 1; `chatVersionFor` at the write choke point, reads accept ≤ 2), so a build from before notes refuses them after a rollback instead of running the prober and extraction on them. The main pane is one persistent canvas, the board, with the chat beside it; spec: `docs/superpowers/specs/2026-12-02-notes-canvas-design.md`.
+
+- **The board is a draft, not a message.** It is the scene at `drafts/board.json` (`NOTES_BOARD_ID`), saved by the browser like any canvas draft. The record stays the source of truth for what the AI was told; the draft is the learner's page.
+- **Quiet until asked.** No model call runs while the learner writes. A turn starts only from a chat message or "Check it". A send attaches a snapshot of the board as an attachment ref with `board: true`; the prompt and `toLlmMessages` read it like any drawing.
+- **The AI only adds.** `canvas_write` (`src/agent/tools/canvas-write.ts`, at most `MAX_CANVAS_WRITE_BLOCKS` blocks) reads the stored draft, places blocks marked `by: "ai"` through `placeBlocks` (ids `ai_<call>_<n>`, skipping any already on the board), and appends them under the draft's revision check (`writeDraft` with the read `rev`; a stale rev re-reads and retries, 3 attempts in all), then emits `board-changed`. The learner's own objects are never changed by a tool. `writeDraft` validates the scene and refuses one it could not read back. The **merge runs in the browser**: on a 409 or a `board-changed` refetch, `mergeScenes` (three-way against the last shared draft) folds the server board into the learner's; an object id both sides created differently (two devices both took the next `s`/`o` number) stays theirs and the learner's object is renamed to the next free number (`mergeRenames`, one map per merge, also applied to the rebased undo/redo history). `annotate` on a board snapshot writes teacher-ink notes beside the spot; the learner can dismiss one (`dismissed`), and the dismissal persists.
+- **No graph writes.** `writesGraph(kind)` is false for notes: no extraction, no coverage, nothing reaches the knowledge graph or the learner model.
+- **No automatic continuation from the client.** The browser's `continueIfOwed` (resuming a turn owed after a reload, reconnect or settle) is off for notes (`autoContinue: false`), so an interrupted turn is resent by the learner. Inside a turn the agent's own nudges (`turn-nudge.ts`, at most one hidden re-prompt) still run. One send at a time in the UI.
+- **Context cost.** Every board snapshot repeats the whole board, so only the record's newest one is described to the model; an older one is `[earlier board snapshot drw_…]` (its id still works for `annotate`). The board downloads only the snapshots a live (not dismissed) `annotate` call marks.
+- **Saving.** The board autosaves (2 s debounce) and writes its localStorage mirror with that save, not per stroke; a refused save that is not a 409 shows on the board alert ("too big" for the scene caps). It saves at once on `visibilitychange` → hidden (a phone app switch fires no `pagehide`), refreshes on → visible, and on `pagehide` sends a keepalive request only under 60 KiB (browsers refuse bigger keepalive bodies).
+- **Push.** `board-changed {chatId}` only notifies; the open canvas refetches the draft and merges.
+- **Mutation tests.** The board merge, block placement and note filter are covered by Stryker (`npm run test:mutation`, on demand, not a CI gate).
+
 ## 8. Process boundaries (the machine room)
 
 ```mermaid

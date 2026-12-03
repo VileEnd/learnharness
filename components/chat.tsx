@@ -57,7 +57,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, NotebookPenIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { SessionFind } from "@/components/session-find";
@@ -66,6 +66,7 @@ import { UserMessageText, useCitationActions, type CitationActions } from "@/com
 import { PracticeDock } from "@/components/practice-dock";
 import { WorkDock } from "@/components/work-dock";
 import { CanvasWorkspace, FREE_DRAWING_CALL_ID } from "@/components/canvas/canvas-workspace";
+import { NotesLayout, lastTurnWroteCanvas, useNotesBoard } from "@/components/notes/notes-session";
 import { AttachmentEnvContext, SentAttachments, useAttachmentDraft, type AttachmentDraft, type AttachmentEnv } from "@/components/attachments";
 import { SessionMessagesContext, WorkDismissedLine, WorkSubmissionCard, type WorkSubmissionData } from "@/components/work-cards";
 import { useCanvasCapable } from "@/components/use-canvas-capable";
@@ -98,7 +99,7 @@ import {
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 import { topModalRoot } from "@/components/ui/use-modal";
-import { slotsConfigured, type ModelsSettings } from "@/src/core";
+import { NOTES_BOARD_ID, slotsConfigured, type ModelsSettings } from "@/src/core";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { useAppearance } from "@/components/settings/appearance";
 
@@ -558,7 +559,7 @@ export function Chat({
 	/** The session kind (practice sessions, owner 2026-10-04): practice
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
-	kind?: "teach" | "practice";
+	kind?: "teach" | "practice" | "notes";
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
 	initiallyInFlight?: boolean;
@@ -587,7 +588,11 @@ export function Chat({
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, submitWork, requestHint, dismissWork, questionDraft, saveQuestionDraft, setMessages, adoptRecord, status, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, canvasCapable });
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, canvasCapable, autoContinue: kind !== "notes" });
+	// THE NOTES PAGE (components/notes/notes-session.tsx): the board beside the chat; every send carries a
+	// snapshot of the board, uploaded first. The AI is quiet until asked: no automatic continuation (above).
+	const notes = kind === "notes";
+	const notesBoard = useNotesBoard(send);
 
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
@@ -1606,6 +1611,8 @@ export function Chat({
 		// is declared further down; the handler only runs after render.
 		const idle = () => statusRef.current === "ready" || statusRef.current === "error";
 		if (reconnect && idle()) void syncFromServer(idle);
+		// A board-changed missed while the channel was down: the board refetches too.
+		if (reconnect && notes) notesBoard.refresh();
 	});
 	useEffect(
 		() => () => {
@@ -1686,6 +1693,10 @@ export function Chat({
 		if (localStreamRef.current || turnInFlightRef.current) return;
 		void syncFromServer();
 	});
+	// The AI wrote to this chat's board (canvas_write): the board GETs and merges it.
+	useServerEvent("board-changed", (p) => {
+		if (notes && p.chatId === chatId) notesBoard.refresh();
+	});
 
 	const onSend = () => {
 		if (pending || compacting) return;
@@ -1700,11 +1711,30 @@ export function Chat({
 		void dictation.finish().then(doSteerOrSend);
 	};
 	const doSend = () => {
-		if (busy || pending || compacting) return;
+		if (busy || pending || compacting || notesBoard.sending) return;
 		const t = textRef.current.trim();
 		const attachments = composerAttachments.refs;
 		if (composerAttachments.pending) return;
 		if (!t && attachments.length === 0) return;
+		if (notes) {
+			// Notes: the board snapshot is uploaded first, then the message goes with it. A failed upload sends
+			// nothing and puts the text and attachments back; a refused send puts the attachments back (the
+			// refusal flow restores the text from draftRef, as for any send).
+			draftRef.current = t;
+			applyText("");
+			composerAttachments.clear();
+			void notesBoard.sendWithBoard({ text: t, attachments: [...attachments] }).then((result) => {
+				if (result === "sent") return;
+				composerAttachments.restore(attachments);
+				// Not sent (the upload failed, or another send was still uploading): the text comes back now. A
+				// server refusal leaves it to the refusal flow, which restores it from draftRef.
+				if (result === "upload-failed" || result === "blocked") {
+					if (draftRef.current === t) draftRef.current = null;
+					if (!textRef.current) applyText(t);
+				}
+			});
+			return;
+		}
 		if (attachments.length > 0) {
 			// A message with images or drawings: a plain send (the opening-prompt handover is text-only).
 			draftRef.current = t;
@@ -1736,7 +1766,8 @@ export function Chat({
 	 * time the send's POST resolved, so the steer lands. Idle takes the
 	 * plain send; a raced settle 409s and falls back to exactly that. */
 	const doSteerOrSend = () => {
-		if (pending || compacting) return;
+		// A notes send still uploading its board snapshot: nothing else goes until it has (the text stays).
+		if (pending || compacting || notesBoard.sending) return;
 		const t = textRef.current.trim();
 		if (!t && composerAttachments.refs.length === 0) return;
 		if (busy) {
@@ -1750,7 +1781,17 @@ export function Chat({
 	};
 
 	const phaseChip =
-		kind === "practice" ? (
+		notes ? (
+			<span
+				data-testid="phase-chip"
+				data-phase="notes"
+				aria-hidden="true"
+				className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
+			>
+				<NotebookPenIcon className="size-3" />
+				Notes
+			</span>
+		) : kind === "practice" ? (
 			<span
 				data-testid="phase-chip"
 				data-phase="practice"
@@ -1762,6 +1803,34 @@ export function Chat({
 			</span>
 		) : (
 			<PhaseChip phase={phases.at(-1) ?? "probe"} />
+		);
+
+	// The notes page: the board is the main pane and the transcript with its dock the chat panel beside it.
+	const wrapNotes = (conversation: React.ReactNode) =>
+		notes ? (
+			<NotesLayout
+				board={
+					<CanvasWorkspace
+						key={NOTES_BOARD_ID}
+						mode="board"
+						embedded
+						chatId={chatId}
+						callId={NOTES_BOARD_ID}
+						question=""
+						onSubmit={() => {}}
+						onMinimize={() => {}}
+						messages={nativeMessages}
+						turnBusy={busy || compacting || notesBoard.sending}
+						{...notesBoard.boardProps}
+					/>
+				}
+				chat={conversation}
+				wroteCanvas={lastTurnWroteCanvas(nativeMessages)}
+				error={notesBoard.error}
+				onDismissError={notesBoard.clearError}
+			/>
+		) : (
+			conversation
 		);
 
 	return (
@@ -1849,7 +1918,7 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
-					{planTree && (
+					{planTree && !notes && (
 						<Hint label="Open the full plan" side="bottom">
 <button
 							type="button"
@@ -1872,7 +1941,7 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
-					{kind !== "practice" && (
+					{kind !== "practice" && !notes && (
 						<span className="hidden sm:contents">
 							<CoverageRing chatId={chatId} refreshKey={coverageTick} />
 						</span>
@@ -1882,24 +1951,32 @@ export function Chat({
 					<span className="hidden sm:contents">{phaseChip}</span>
 					<ChatOverflowMenu
 						chatId={chatId}
-						hasPlan={!!planTree}
+						hasPlan={!!planTree && !notes}
 						onOpenPlan={() => setPlanOpen(true)}
-						showCoverage={kind !== "practice"}
+						showCoverage={kind !== "practice" && !notes}
 						phase={phaseChip}
 					/>
 				</TopBar>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				{wrapNotes(
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
 							{messages.length === 0 && !busy && (
-								<ConversationEmptyState
-									title="New session"
-									description="The teacher will open by probing what you already know."
-								/>
+								notes ? (
+									<ConversationEmptyState
+										title="Notes"
+										description="A canvas and a chat. The assistant stays quiet until you ask."
+									/>
+								) : (
+									<ConversationEmptyState
+										title="New session"
+										description="The teacher will open by probing what you already know."
+									/>
+								)
 							)}
 
 							{messages.map((m, mi) => (
@@ -1975,6 +2052,7 @@ export function Chat({
 					work={activeWork}
 					workRequiresReveal={workRequiresReveal}
 					canvasCapable={canvasCapable}
+					canvasPill={!notes}
 					canvasOpen={canvasOpen}
 					onOpenCanvas={() => setCanvasOpen(true)}
 					onSubmitWork={(text, drawingId) => {
@@ -2042,7 +2120,9 @@ export function Chat({
 							onNext={sendNext}
 							attachments={composerAttachments}
 							placeholder={
-								nextReady
+								notes
+									? "Ask about your notes…"
+									: nextReady
 									? coarse
 										? "Ask anything, or tap Next problem."
 										: "Ask anything, or press Enter for the next one."
@@ -2069,7 +2149,8 @@ export function Chat({
 						submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
 					}}
 				/>
-				</Conversation>
+				</Conversation>,
+				)}
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
@@ -2318,6 +2399,7 @@ function DockOverlay({
 	work,
 	workRequiresReveal,
 	canvasCapable,
+	canvasPill = true,
 	canvasOpen,
 	onOpenCanvas,
 	onSubmitWork,
@@ -2361,6 +2443,8 @@ function DockOverlay({
 	work: { toolCallId: string; tool: "work" | "sketch"; input: unknown } | null;
 	workRequiresReveal: boolean;
 	canvasCapable: boolean;
+	/** The stats row's Canvas pill (off on a notes page: the board is always there). */
+	canvasPill?: boolean;
 	/** The workspace is open (the work dock stops claiming dictation). */
 	canvasOpen: boolean;
 	onOpenCanvas: () => void;
@@ -2933,6 +3017,7 @@ function DockOverlay({
 						pricing={pricing}
 						dictationSlot={dictationSlot}
 						chatId={chatId}
+						canvasPill={canvasPill}
 					/>
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's

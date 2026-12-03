@@ -23,6 +23,7 @@
  */
 
 import type { ChatRecord } from "../core/contracts.ts";
+import { writesGraph } from "../core/notes-canvas.ts";
 import { getGraph } from "../core/graph.ts";
 import { eligibleForAttribution, unattributedItems } from "../core/learner.ts";
 import type { ChatStore, GraphStore, LearnerStore } from "../core/ports.ts";
@@ -170,7 +171,7 @@ export function createAttributionService(deps: AttributionDeps): AttributionServ
 			let chats = 0;
 			let rows = 0;
 			for (const c of deps.chatStore.listChats()) {
-				if (c.kind === "practice" || !this.hasPendingItems(c.id)) continue;
+				if (!writesGraph(c.kind) || !this.hasPendingItems(c.id)) continue;
 				const n = await attributeChat(c.id);
 				rows += n;
 				if (n > 0) chats++;

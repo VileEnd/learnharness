@@ -14,17 +14,17 @@ import {
 	attachmentsOf,
 	checkImageDimensions,
 	parseAttachmentRefs,
+	readAttachmentRefs,
 	sniffImageType,
 	type AttachmentRef,
 } from "../src/core/attachments.ts";
 import { ChatInputError, inputAppends, parseChatInput } from "../src/core/input-events.ts";
 import { newThinkingMessage, newUserMessage, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import type { AttachmentStore, DrawingStore } from "../src/core/ports.ts";
-import { drawingIdOf, type DrawingScene } from "../src/core/canvas-core.ts";
+import { drawingIdOf, drawingIdsOfRecord, type DrawingScene } from "../src/core/canvas-core.ts";
 import { attachmentStore } from "../src/store/attachments.ts";
 import { createDrawingTranscriber, DESCRIBE_IMAGE_PROMPT } from "../src/agent/subagents/drawing-transcriber.ts";
 import { currentAttachments, prepareAttachmentContext } from "../src/server/attachment-context.ts";
-import { drawingIdsOfRecord } from "../src/agent/tools/annotate.ts";
 import { projectView } from "../src/core/view.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import { call, chat, prose, result } from "./learner-helpers.ts";
@@ -51,6 +51,17 @@ describe("attachment references and bytes", () => {
 		assert.throws(() => parseAttachmentRefs([{ kind: "video", id: img(1).id }]), /invalid/);
 		assert.throws(() => parseAttachmentRefs([img(1), img(1)]), /twice/);
 		assert.equal(MAX_ATTACHMENTS, 4);
+	});
+
+	it("a board snapshot keeps its mark and does not count toward the four (one per list)", () => {
+		const board: AttachmentRef = { ...DRAWING, board: true };
+		assert.deepEqual(parseAttachmentRefs([img(1), img(2), img(3), img(4), board]), [img(1), img(2), img(3), img(4), board]);
+		assert.deepEqual(readAttachmentRefs([board, { ...img(1), board: true }]), [board], "only a drawing is a board snapshot");
+		assert.deepEqual(attachmentsOf(newUserMessage("look", [board])), [board]);
+		assert.throws(() => parseAttachmentRefs([board, { kind: "drawing", id: "drw_000000000000", board: true }]), /one board/);
+		assert.throws(() => parseAttachmentRefs([{ ...img(1), board: true }]), /invalid/);
+		assert.throws(() => parseAttachmentRefs([{ ...DRAWING, board: "yes" }]), /invalid/);
+		assert.throws(() => parseAttachmentRefs([img(1), img(2), img(3), img(4), img(5), board]), /at most 4/);
 	});
 
 	it("the type comes from the bytes and the size from the header", () => {
@@ -92,6 +103,19 @@ describe("input limits (the server never trusts the client)", () => {
 		assert.throws(() => inputAppends({ id: "c", messages: [] }, input, exists([])), /unknown image/);
 		const [msg] = inputAppends({ id: "c", messages: [] }, input, exists([img(1)]));
 		assert.deepEqual(attachmentsOf(msg), [img(1)]);
+	});
+
+	it("a board snapshot rides only a text message in a notes chat", () => {
+		const board: AttachmentRef = { ...DRAWING, board: true };
+		const input = parseChatInput({ type: "text", text: "Check this.", attachments: [board] });
+		const [msg] = inputAppends({ id: "c", messages: [], kind: "notes" }, input);
+		assert.deepEqual(attachmentsOf(msg), [board]);
+		assert.throws(() => inputAppends({ id: "c", messages: [] }, input), /notes session/);
+		assert.throws(() => inputAppends({ id: "c", messages: [], kind: "practice" }, input), /notes session/);
+		assert.throws(() => parseChatInput({ type: "thinking", problemCallId: "p1", text: "x", attachments: [board] }), /only a text message/);
+		const records: LhMessage[] = [call("q1", "quiz", { question: "?", options: [] })];
+		const answer = parseChatInput({ type: "answer", toolCallId: "q1", answer: { kind: "quiz", questionText: "?", answers: [], dontKnow: true, answeredAt: new Date().toISOString(), attachments: [board] } });
+		assert.throws(() => inputAppends({ id: "c", messages: records, kind: "notes" }, answer), /only a text message/);
 	});
 
 	it("an answer's attachments are checked and normalised like a message's", () => {
@@ -226,6 +250,18 @@ describe("attachments in the model context", () => {
 		const ctx = await prepareAttachmentContext(chat("c", record), multimodal, { ...stores(), transcriber: reader("<d>").transcriber });
 		const res = toLlmMessages(record as never, { attachments: ctx }).find((m) => m.role === "toolResult")!;
 		assert.deepEqual(res.content.map((b) => b.type), ["text", "text", "image"]);
+	});
+
+	it("only the newest board snapshot is described; an older one is its id", async () => {
+		const s = stores();
+		const OLD = "drw_0000000000aa";
+		s.transcripts.set(OLD, { model: "m", text: "the whole old board" });
+		const record = [newUserMessage("first", [{ kind: "drawing", id: OLD, board: true }]), prose("ok"), newUserMessage("again", [{ ...DRAWING, board: true }])];
+		const ctx = await prepareAttachmentContext(chat("c", record), textOnly, { ...s, transcriber: reader("<newest board>").transcriber });
+		const text = textOf(toLlmMessages(record as never, { attachments: ctx }));
+		assert.match(text, new RegExp(`\\[earlier board snapshot ${OLD}\\]`));
+		assert.doesNotMatch(text, /the whole old board/);
+		assert.match(text, new RegExp(`\\[drawing ${DRAWING.id}: <newest board>\\]`));
 	});
 
 	it("annotate is armed by a drawing attached to a message", () => {

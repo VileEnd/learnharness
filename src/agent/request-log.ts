@@ -50,7 +50,7 @@ export function recordRequest(line: RequestLogLine): void {
 export interface ObserveMeta {
 	purpose: string;
 	chatId?: string;
-	chatKind?: "teach" | "practice";
+	chatKind?: "teach" | "practice" | "notes";
 	provider: string;
 	model: string;
 	/** Date.now() at the request start. */

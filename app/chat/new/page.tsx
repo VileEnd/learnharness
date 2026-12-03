@@ -23,7 +23,7 @@ export default async function NewSessionPage({
 	return withPageTenant(() => (
 		<NewSession
 			initialConfigured={modelsConfigured()}
-			mode={mode === "practice" ? "practice" : "teach"}
+			mode={mode === "practice" || mode === "notes" ? mode : "teach"}
 		/>
 	));
 }

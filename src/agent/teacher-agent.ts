@@ -14,6 +14,7 @@ import {
 	type ProberToolContext,
 	type TeacherToolContext,
 } from "./tools.ts";
+import { notesTools, type NotesToolContext } from "./tools/canvas-write.ts";
 import { practiceTools, type PracticeToolContext } from "./tools/practice.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserTool } from "./tools/send-to-user.ts";
@@ -52,7 +53,7 @@ import { SEND_TO_USER_TOOL, toLlmMessages, WORK_TOOLS, type AttachmentContext, t
 
 /** Which agent's prompt directory to compose. Practice (2026-10-04)
  *  composes ONLY its own directory — see prompt-segments.ts. */
-export type AgentKind = "prober" | "teacher" | "practice";
+export type AgentKind = "prober" | "teacher" | "practice" | "notes";
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments
@@ -92,6 +93,7 @@ const composedInstructions: Record<AgentKind, string> = {
 	prober: composeInstructions("prober"),
 	teacher: composeInstructions("teacher"),
 	practice: composeInstructions("practice"),
+	notes: composeInstructions("notes"),
 };
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
@@ -213,16 +215,21 @@ function guardNoticeMessage(model: PiEngine["model"], text: string): AgentMessag
 
 /** Practice tools whose resolved call ends the turn (pose: the learner answers next). */
 const PRACTICE_TURN_ENDERS = ["problem"] as const;
+/** Notes: canvas_write and annotate never end a turn. */
+export const NOTES_TURN_ENDERS: readonly string[] = [];
+
+export function turnEndersFor(kind: AgentKind): readonly string[] {
+	return kind === "practice" ? PRACTICE_TURN_ENDERS : kind === "notes" ? NOTES_TURN_ENDERS : TEACH_TURN_ENDERS;
+}
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[]) {
-	// Practice never reaches the role fallback (the handler ALWAYS injects
-	// the session's conversation engine — practice rides the same
-	// conversation-spec resolution as teaching); the cast keeps AgentKind
-	// ("practice" is not a ModelRole) honest about that.
+	// Practice and notes never reach the role fallback (the handler ALWAYS injects
+	// the session's conversation engine); the cast keeps AgentKind ("practice" and
+	// "notes" are not ModelRoles) honest about that.
 	const engine = opts.engine ?? piEngineFor(kind as "prober" | "teacher");
 	// Practice poses end the turn the way questions do, mixed batch included
-	// (upstream 87b04cc idea). Later turn-ending tools join with one name here.
-	const stopper = makeQuestionStopper(kind === "practice" ? PRACTICE_TURN_ENDERS : TEACH_TURN_ENDERS);
+	// (upstream 87b04cc idea); notes has no turn-ending tool. Later turn-ending tools join with one name here.
+	const stopper = makeQuestionStopper(turnEndersFor(kind));
 	const guard = createTurnGuard({ spendCapUsd: opts.spendCapUsd, stepCost: opts.stepCost });
 	// RC9/RC10: at most one hidden re-prompt per turn (turn-nudge.ts).
 	const nudged = { used: false };
@@ -412,8 +419,19 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	return baseAgentOptions("practice", opts, Object.values(tools));
 }
 
+/**
+ * The NOTES PARTNER (notes sessions): built from turn 1 of a kind:"notes" session - no prober/teacher
+ * split, no question or plan tools. Its registry is canvas_write + annotate + the library tools
+ * (tools/canvas-write.ts); prompts/notes/ carries the doctrine. It is quiet until asked and only adds.
+ */
+export function createNotesAgent(ctx: NotesToolContext, opts: AgentBuildOptions = {}) {
+	const tools = opts.tools ?? notesTools(ctx);
+	return baseAgentOptions("notes", opts, Object.values(tools));
+}
+
 export type ProberAgent = ReturnType<typeof createProberAgent>;
 export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
 export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
-export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
+export type NotesAgent = ReturnType<typeof createNotesAgent>;
+export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent | NotesAgent;
 

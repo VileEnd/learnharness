@@ -23,7 +23,7 @@ export interface RequestLogLine {
 	purpose: string;
 	category: UsageCategory;
 	chatId?: string;
-	chatKind?: "teach" | "practice";
+	chatKind?: "teach" | "practice" | "notes";
 	provider: string;
 	model: string;
 	input?: number;
@@ -67,7 +67,7 @@ export interface UsageMonth {
 /** GET /api/usage: the month, each session with its chat's title and kind
  *  ("deleted" when the chat no longer exists). */
 export interface UsageMonthView extends UsageMonth {
-	sessions: Array<UsageMonth["sessions"][number] & { title: string; kind: "teach" | "practice" | "deleted" }>;
+	sessions: Array<UsageMonth["sessions"][number] & { title: string; kind: "teach" | "practice" | "notes" | "deleted" }>;
 }
 
 /** One entry of GET /api/usage/months (the last 12 months with a log). */

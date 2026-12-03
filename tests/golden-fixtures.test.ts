@@ -58,6 +58,7 @@ const PRACTICE = "chat_mv293wv5_10656952";
 const CANVAS = "chat_mvr17zp1_fb98d9b6";
 const MATRIX = "chat_mvr78knt_bfaafe31";
 const ATTACH = "chat_mwvgz1ng_6a749221";
+const NOTES = "chat_mx6unp3q_cb7c9fbc";
 
 function snapshotTree(dir: string): Map<string, Buffer> {
 	const out = new Map<string, Buffer>();
@@ -84,7 +85,7 @@ test("chats: both fixture records parse through the production read path", () =>
 	assert.ok(ids.has(PRACTICE), "the practice lifecycle record lists");
 	assert.ok(ids.has(MATRIX), "the cross-model canvas record lists");
 
-	for (const id of [TEACH, PRACTICE, EXERCISES, CANVAS, ATTACH]) {
+	for (const id of [TEACH, PRACTICE, EXERCISES, CANVAS, ATTACH, NOTES]) {
 		const r = chatStore.getChat(id);
 		assert.ok(r, `${id} reads`);
 		assert.ok(Array.isArray(r!.messages) && r!.messages.length > 0);
@@ -210,7 +211,7 @@ test("cross-model canvas chat: numbered hint request, refused grade, stroke-dige
 });
 
 test("chats: the LLM wire flattening turns each full record into a legal provider message list", () => {
-	for (const id of [TEACH, PRACTICE, EXERCISES, CANVAS, MATRIX, ATTACH]) {
+	for (const id of [TEACH, PRACTICE, EXERCISES, CANVAS, MATRIX, ATTACH, NOTES]) {
 		const r = chatStore.getChat(id)!;
 		const wire = toLlmMessages(r.messages as never);
 		assert.ok(wire.length > 0);
@@ -379,6 +380,32 @@ test("session folders: the record reads and every assignment derives against a r
 });
 
 // ── read-only: readers never write ──────────────────────────────────────────
+
+test("notes chat: a v2 record, a board snapshot, the AI's block on the board draft, a dismissed annotate", async () => {
+	const { boardSnapshotIdsOfRecord, NOTES_BOARD_ID } = await import("../src/core/notes-canvas.ts");
+	const { annotationsOf } = await import("../src/core/canvas-core.ts");
+	const { markedSnapshotIds } = await import("../components/notes/board-ink.ts");
+	const r = chatStore.getChat(NOTES)!;
+	assert.equal(r.kind, "notes");
+	assert.equal(r.version, 2, "notes records are stamped version 2 (Ruling R11)");
+	assert.equal(chatStore.listChats().find((c) => c.id === NOTES)?.kind, "notes");
+	const [snap, ...more] = boardSnapshotIdsOfRecord(r.messages);
+	assert.ok(snap && more.length === 0, "one board snapshot rides the learner's message");
+	assert.ok(drawingStore.getScene(NOTES, snap), "the snapshot scene reads");
+	assert.ok(drawingStore.getPng(NOTES, snap), "the snapshot PNG reads");
+	assert.ok(drawingStore.readTranscript(NOTES, snap), "the snapshot has its cached transcript");
+	const board = drawingStore.readDraft(NOTES, NOTES_BOARD_ID);
+	assert.ok(board, "the board draft reads");
+	const ai = board!.scene.objects.filter((o) => o.by === "ai");
+	assert.equal(ai.length, 1, "canvas_write's block is on the board");
+	assert.match(ai[0]!.id, /^ai_/);
+	const [annotate, ...others] = annotationsOf(r.messages, snap);
+	assert.ok(annotate && others.length === 0, "one annotate call on the snapshot");
+	assert.deepEqual(board!.scene.dismissed, [annotate.callId], "the learner dismissed it");
+	assert.deepEqual(markedSnapshotIds(r.messages, board!.scene.dismissed), [], "so the snapshot is no longer fetched");
+	const calls = (r.messages as Array<{ role: string; content?: unknown }>).flatMap((m) => (m.role === "assistant" && Array.isArray(m.content) ? (m.content as Array<{ type: string; name?: string }>) : [])).filter((b) => b.type === "toolCall").map((b) => b.name);
+	assert.deepEqual(calls, ["canvas_write", "annotate"]);
+});
 
 test("read-only: after every read above, the data dir is byte-identical to the fixture source", () => {
 	const after = snapshotTree(TMP);

@@ -114,7 +114,7 @@ function splitModel(qualified: string): { provider: string; model: string } {
 interface LineOwner {
 	purpose: string;
 	chatId?: string;
-	chatKind?: "teach" | "practice";
+	chatKind?: "teach" | "practice" | "notes";
 }
 
 /** One imported line for one recorded call: tokens and time only (no
@@ -162,7 +162,7 @@ function turnLines(chat: ChatRecord): RequestLogLine[] {
 			.map((m) => m.id),
 	);
 	return (chat.turns ?? []).flatMap((turn) => {
-		const purpose = markers.has(turn.messageId) ? "compaction" : chatKind === "practice" ? "practice" : "teacher";
+		const purpose = markers.has(turn.messageId) ? "compaction" : chatKind === "practice" ? "practice" : chatKind === "notes" ? "notes" : "teacher";
 		return turn.steps.map((s) => importedLine(turn.at, turn.model, s, { purpose, chatId: chat.id, chatKind }));
 	});
 }

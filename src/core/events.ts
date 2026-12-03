@@ -50,6 +50,8 @@ export interface ServerEvents {
 	 *  the chat; the client mirrors it by disabling the composer/dock
 	 *  submit. */
 	"compaction-changed": { chatId: string; running: boolean };
+	/** The AI wrote to a notes board (canvas_write); open views refetch the board. */
+	"board-changed": { chatId: string };
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -66,6 +68,7 @@ export const SERVER_EVENT_TYPES = [
 	"folders-changed",
 	"record-changed",
 	"compaction-changed",
+	"board-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: the type discriminates the payload. */

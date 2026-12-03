@@ -25,7 +25,7 @@ import type { EmissionStats } from "./graph.ts";
  *  the default and ABSENT on pre-practice records (no migration — absence
  *  reads as teach); "practice" marks an adaptive-practice session — the
  *  practice agent, its two tools, no extraction, no graph writes. */
-export type ChatKind = "teach" | "practice";
+export type ChatKind = "teach" | "practice" | "notes";
 
 export interface ChatRecord {
 	id: string;
@@ -60,8 +60,15 @@ export interface ChatRecord {
 	version?: number;
 }
 
-/** The chat record format this build writes and understands. */
-export const CURRENT_CHAT_VERSION = 1;
+/** The newest chat record format this build understands (reads accept ≤ this). */
+export const CURRENT_CHAT_VERSION = 2;
+
+/** The version a record is stamped with on write. Notes sessions are v2 (Ruling R11, rollback safety): a build from
+ *  before notes (max 1) refuses them instead of reading `kind: "notes"` as unknown and running the prober and
+ *  extraction on them. Teach and practice stay v1, so a rollback still reads them. */
+export function chatVersionFor(kind: ChatKind | undefined): number {
+	return kind === "notes" ? 2 : 1;
+}
 
 /** The conversation agents' runtime model choice (model-control wave,
  *  2026-09-12): a per-chat override of config.ts's pinned prober/teacher

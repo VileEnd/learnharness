@@ -9,6 +9,7 @@ The runtime composes prompts for three agents: **prober**, **teacher** and **pra
 | Prober | `system-prompt.md` → sorted `prober/` fragments → sorted `shared/` fragments |
 | Teacher | `system-prompt.md` → sorted `teacher/` fragments → sorted `shared/` fragments |
 | Practice | sorted `practice/` fragments → the curated shared appendix below; **no `system-prompt.md`** |
+| Notes | sorted `notes/` fragments → the same curated shared appendix as practice (`PRACTICE_SHARED_FRAGMENTS`); **no `system-prompt.md`** |
 
 - `src/agent/system-prompt.md` is the base shared by prober and teacher: the agent intro, the voice, the philosophy and the accuracy rule. The teaching method (Principle i / Principle ii, the click, the arc, the hedge) lives in `teacher/05-method.md`; the prober never teaches.
 - Fragments in an agent's own directory are sorted by filename, so the agent's job and method lead the composition. Keep numeric prefixes consistently padded when order matters.

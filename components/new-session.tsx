@@ -15,7 +15,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { useLearnerSnapshot } from "@/components/use-learner-snapshot";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { SessionStarter } from "@/components/start-session";
-import { type ChatSettings, type GraphSnapshot } from "@/src/core";
+import { dayKey, type ChatSettings, type GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
@@ -35,6 +35,11 @@ export type DraftPick = { id: string; name: string; statement: string };
 
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 
+/** The empty-title fallback for a notes session: "Notes YYYY-MM-DD" (Europe/Berlin). */
+export function notesTitle(now: Date = new Date()): string {
+	return `Notes ${dayKey(now)}`;
+}
+
 /**
  * The draft's whole behavior as one pure seam: create the session (title =
  * the first message), persist the lifted pre-chat settings, return the push
@@ -47,13 +52,15 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 export async function startDraftSession(
 	text: string,
 	fetchLike: typeof fetch,
-	mode?: "practice",
+	mode?: "practice" | "notes",
 	picks?: readonly DraftPick[],
 	canvas?: boolean,
 	starter: SessionStarter = new SessionStarter(),
 ): Promise<string | null> {
-	const t = text.trim();
+	const t = mode === "notes" ? text.trim() || notesTitle() : text.trim();
 	if (!t) return null;
+	// Notes: the title only. Nothing runs, nothing is stashed (SessionStarter).
+	if (mode === "notes") return starter.start({ title: t, kind: "notes" }, fetchLike);
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
@@ -99,7 +106,7 @@ export function DraftShell({
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
-	mode?: "teach" | "practice";
+	mode?: "teach" | "practice" | "notes";
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -137,7 +144,7 @@ export function DraftShell({
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
+	const canSend = text.trim().length > 0 || dictation.active || mode === "notes";
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -178,9 +185,11 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title={mode === "practice" ? "New practice session" : mode === "notes" ? "New notes" : "New session"}
 									description={
-										mode === "practice"
+										mode === "notes"
+											? "A canvas and a chat. The assistant stays quiet until you ask."
+											: mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
 											: "The teacher will open by probing what you already know."
 									}
@@ -216,7 +225,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "practice" ? "What do you want to practice?" : mode === "notes" ? "What are these notes about?" : "What do you want to learn?"}
 									/>
 								</div>
 								<StatsBar
@@ -224,6 +233,7 @@ export function DraftShell({
 									turns={[]}
 									canvas={canvas}
 									onCanvasChange={onCanvasChange}
+									canvasPill={mode !== "notes"}
 								/>
 							</div>
 						</div>
@@ -243,7 +253,7 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" | "notes" }) {
 	const router = useRouter();
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
@@ -313,8 +323,10 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
-		if (!draft || busy) return;
-		if (!configured) {
+		const notes = mode === "notes";
+		if ((!draft && !notes) || busy) return;
+		// Notes run nothing: no model or key guard applies (an empty title is fine).
+		if (!notes && !configured) {
 			setSetupOpen(true);
 			return;
 		}
@@ -323,13 +335,13 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		// send would otherwise leave an orphan error-shell chat in the
 		// sidebar. Same skip-everything-and-open-setup treatment; the
 		// server's 503 gate remains the belt for /chat/[id] sessions.
-		if (zeroKeys || strongKeyless) {
+		if (!notes && (zeroKeys || strongKeyless)) {
 			setSetupOpen(true);
 			return;
 		}
 		setBusy(true);
 		setSendError(null);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined, canvasRef.current, starterRef.current)
+		void startDraftSession(draft, fetch, mode === "practice" || mode === "notes" ? mode : undefined, mode === "practice" ? picksRef.current : undefined, canvasRef.current, starterRef.current)
 			.then((target) => {
 				if (target) router.push(target);
 				else setBusy(false);

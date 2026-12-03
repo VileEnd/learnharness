@@ -19,7 +19,7 @@ import { claudeCodeEnabled, setClaudeCodeEnabled } from "./policy.ts";
 
 /** The turn engine's purposes (src/server/chat-handler.ts): the only engines
  *  a claude-code spec may build. */
-const TURN_PURPOSES: ReadonlySet<string> = new Set(["teacher", "prober", "practice"]);
+const TURN_PURPOSES: ReadonlySet<string> = new Set(["teacher", "prober", "practice", "notes"]);
 
 /** The refusal for a claude-code spec, else null (any other provider, or an
  *  admitted turn). Refused unless the toggle is on, the caller is an admin

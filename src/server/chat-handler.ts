@@ -3,6 +3,7 @@ import { callCost } from "./pricing.ts";
 import { conversationCacheRetention } from "./policy.ts";
 import {
 	createPracticeAgent,
+	createNotesAgent,
 	createProberAgent,
 	createTeacherAgent,
 	type AgentBuildOptions,
@@ -58,6 +59,7 @@ import { composeInstructions } from "../agent/teacher-agent.ts";
 import { awaitCompaction, compactionInFlight, ensureCompacted, kickCompaction, effectiveThresholdTokens } from "./compaction.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
+import { isNotesKind, writesGraph } from "../core/notes-canvas.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
 import { asAgentMessages } from "../core/native-messages.ts";
 import {
@@ -326,10 +328,10 @@ export async function handleChatInput(
 	// strong slot), resolved here so the key gate below checks the provider
 	// that will actually run; no slot to fall back to is a 403.
 	// The session's request-log identity: every call of this chat carries it.
-	const chatKind = record.kind === "practice" ? "practice" : "teach";
+	const chatKind = record.kind === "practice" ? "practice" : isNotesKind(record.kind) ? "notes" : "teach";
 	// The turn's own identity (the same purpose the turn engine below uses), so
 	// the gate sees a chat turn: Claude Code admits nothing else.
-	const turnPurpose = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teacher" : "prober";
+	const turnPurpose = record.kind === "practice" ? "practice" : isNotesKind(record.kind) ? "notes" : hasProbeDone(record.messages) ? "teacher" : "prober";
 	let conversation: typeof requested;
 	try {
 		conversation = modelGate(requested, { purpose: turnPurpose, chatId, chatKind });
@@ -376,12 +378,12 @@ export async function handleChatInput(
 				chatStore: stores.chatStore,
 				engine: compactionEngine,
 				modelId: modelIdForCompaction,
-				kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
+				kind: record.kind === "practice" ? "practice" : isNotesKind(record.kind) ? "notes" : hasProbeDone(record.messages) ? "teach" : "probe",
 				thresholdTokens: effectiveThresholdTokens(
 					effective.compaction?.thresholdTokens,
 					catalogContextLimits().get(modelIdForCompaction),
 				),
-				systemPromptTokens: Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4),
+				systemPromptTokens: Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : isNotesKind(record.kind) ? "notes" : "teacher").length / 4),
 			},
 			chatId,
 		);
@@ -462,7 +464,7 @@ export async function handleChatInput(
 	let engine: PiEngine;
 	try {
 		engine = piEngineForSpec(conversation, {
-			purpose: record.kind === "practice" ? "practice" : teaching ? "teacher" : "prober",
+			purpose: record.kind === "practice" ? "practice" : isNotesKind(record.kind) ? "notes" : teaching ? "teacher" : "prober",
 			chatId,
 			chatKind,
 			// The admin's cache-retention choice applies to this conversation
@@ -633,6 +635,19 @@ export async function handleChatInput(
 		const canvas = record.settings?.canvas === true && turnOpts.canvasCapable === true;
 		const constructed: TeachingAgent = buildAgent
 			? buildAgent({ ...agentOpts, teaching, canvas })
+			: isNotesKind(record.kind)
+			? createNotesAgent(
+					{
+						chatId,
+						chatStore: stores.chatStore,
+						drawingStore: stores.drawingStore,
+						onBoardChanged: () => emit("board-changed", { chatId }),
+						libraryRoot: PATHS.okf,
+						libraryBeforeAccess: () => library.ensureFresh(),
+						...(documentToolsEnabled(effective) ? { documents: docIndex } : {}),
+					},
+					agentOpts,
+				)
 			: record.kind === "practice"
 				? createPracticeAgent(
 						{
@@ -798,7 +813,7 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if (record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				if (writesGraph(record.kind) && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
@@ -806,7 +821,7 @@ export async function handleChatInput(
 				}
 				// Graded questions of this session that still need their concepts:
 				// linked by searching the whole library, so independent of extraction.
-				if (record.kind !== "practice") triggerAttribution(attribution, chatId);
+				if (writesGraph(record.kind)) triggerAttribution(attribution, chatId);
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
 				// persistTurn has landed the turn's messages, apply it against
@@ -864,12 +879,12 @@ export async function handleChatInput(
 							chatStore: stores.chatStore,
 							engine: kickEngine,
 							modelId: kickModelId,
-							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
+							kind: freshRecord.kind === "practice" ? "practice" : isNotesKind(freshRecord.kind) ? "notes" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							thresholdTokens: effectiveThresholdTokens(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : isNotesKind(freshRecord.kind) ? "notes" : "teacher").length / 4),
 						};
 					}, chatId);
 			},

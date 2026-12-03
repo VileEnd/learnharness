@@ -48,7 +48,7 @@ import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { isHintScopedInput, stripInternalLabels } from "./internal-labels.ts";
 import { drawingRefOf, parseAnnotateInput, submittedDrawingIds, succeededCallIds, type AnnotationMark } from "./canvas-core.ts";
 import { citationCheck, expandCitationsForModel, type CitationCheck, type CitationSourceLookup } from "./citations.ts";
-import { attachmentsOf, attachmentTextNote, type AttachmentRef } from "./attachments.ts";
+import { attachmentsOf, attachmentTextNote, normaliseAttachmentRef, type AttachmentRef } from "./attachments.ts";
 
 /** The hard-invariant wording for an aborted turn's unanswered calls —
  *  carried over verbatim from the pre-native era so the model's view
@@ -319,7 +319,7 @@ export function newUserMessage(text: string, attachments: readonly AttachmentRef
 		id: newMessageId(),
 		role: "user",
 		content: text,
-		...(attachments.length > 0 ? { attachments: attachments.map((r) => ({ kind: r.kind, id: r.id })) } : {}),
+		...(attachments.length > 0 ? { attachments: attachments.map(normaliseAttachmentRef) } : {}),
 		timestamp: Date.now(),
 	};
 }
@@ -455,7 +455,7 @@ export function newThinkingMessage(
 	extra: { attempt?: ThinkingAttempt; drawingId?: string; attachments?: readonly AttachmentRef[] } = {},
 ): LhMarkerMessage {
 	const { attempt, drawingId } = extra;
-	const attachments = (extra.attachments ?? []).map((r) => ({ kind: r.kind, id: r.id }));
+	const attachments = (extra.attachments ?? []).map(normaliseAttachmentRef);
 	return {
 		id: newMessageId(),
 		role: "custom",
@@ -1031,6 +1031,8 @@ export interface AttachmentContext {
 		transcript?: string;
 		/** A drawing's structured text (typed objects, stroke digest): current turn only. */
 		structured?: string;
+		/** A board snapshot older than the record's newest one: only its id is shown, no description. */
+		earlierBoard?: true;
 	} | null;
 }
 
@@ -1048,6 +1050,10 @@ function attachmentBlocks(refs: readonly AttachmentRef[], ctx: AttachmentContext
 			r = ctx?.resolve(ref) ?? null;
 		} catch {
 			r = null;
+		}
+		if (r?.earlierBoard) {
+			out.push({ type: "text", text: `[earlier board snapshot ${ref.id}]` });
+			return;
 		}
 		const structured = r?.structured ? `\n${r.structured}` : "";
 		if (r?.image) {

@@ -177,7 +177,7 @@ export interface EngineOptions {
 	purpose?: string;
 	/** The chat the calls belong to, when one does (a session's spend). */
 	chatId?: string;
-	chatKind?: "teach" | "practice";
+	chatKind?: "teach" | "practice" | "notes";
 	/** The role the spec was resolved for, when the purpose names something
 	 *  else (topicist and attribution ride the describer's role): the model
 	 *  gate maps it to its slot tier. */

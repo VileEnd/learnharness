@@ -10,6 +10,9 @@
  * only while a non-drawing tool is active, so a pen stroke always draws, even across an object.
  * Edits commit on blur (one undo step per edit, not per keystroke). Every editor is a typing surface:
  * Enter belongs to it, never to the window-level submit.
+ *
+ * An object the AI wrote on a notes board (`by: "ai"`) gets a faint accent left border and the tooltip "Written by
+ * the AI". Every edit goes through patchObject, which spreads the object, so a move or resize keeps `by`.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -103,15 +106,24 @@ function ObjectBox({ chatId, scene, object: o, view, interactive, selected, onSe
 		<div
 			data-testid={`canvas-object-${o.id}`}
 			data-object-type={o.type}
+			data-by={o.by}
+			title={o.by === "ai" ? "Written by the AI" : undefined}
 			onPointerDown={(e) => {
 				e.stopPropagation();
 				onSelect(o.id);
 			}}
-			className={cn("absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border bg-card text-card-foreground shadow-sm", interactive ? "pointer-events-auto" : "pointer-events-none", selected ? "border-primary ring-1 ring-primary/40" : "border-border")}
-			style={{ width: box.w, height: box.h, transform: `translate(${box.x * view.zoom + view.x}px, ${box.y * view.zoom + view.y}px) scale(${view.zoom})` }}
+			className={cn("absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border bg-card text-card-foreground shadow-sm", interactive ? "pointer-events-auto" : "pointer-events-none", selected ? "border-primary ring-1 ring-primary/40" : "border-border", o.by === "ai" && "border-l-3")}
+			// The accent edge is inline: the global `* { border-color }` rule in globals.css is unlayered, so it beats
+			// any border-color utility class.
+			style={{ width: box.w, height: box.h, transform: `translate(${box.x * view.zoom + view.x}px, ${box.y * view.zoom + view.y}px) scale(${view.zoom})`, ...(o.by === "ai" ? { borderLeftColor: "var(--lh-accent)" } : {}) }}
 		>
-			<div className="flex shrink-0 cursor-move items-center gap-1 border-b bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" onPointerDown={begin("move")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-				<span className="rounded bg-primary/15 px-1 text-primary">{o.id}</span>
+			<div className={cn("flex shrink-0 cursor-move items-center gap-1 border-b px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground", o.by === "ai" ? "bg-(--lh-accent)/5" : "bg-muted/60")} onPointerDown={begin("move")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+				{/* An AI block shows who wrote it; its generated id (ai_xxxxxxxx_0) means nothing to the learner. */}
+				{o.by === "ai" ? (
+					<span data-testid="canvas-object-ai" className="rounded bg-(--lh-accent)/20 px-1 font-semibold text-(--lh-accent)">AI</span>
+				) : (
+					<span className="rounded bg-primary/15 px-1 text-primary">{o.id}</span>
+				)}
 				<span className="flex-1 select-none uppercase tracking-wide">{o.type}</span>
 				<button type="button" aria-label={`Delete ${o.id}`} data-testid={`canvas-object-delete-${o.id}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => onCommit(removeObject(scene, o.id))} className="rounded p-0.5 hover:bg-destructive/15 hover:text-destructive">
 					<Trash2Icon className="size-3" />

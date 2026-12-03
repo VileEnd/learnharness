@@ -46,7 +46,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice"): ChatRecord;
+	createChat(title: string, kind?: "practice" | "notes"): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -412,7 +412,7 @@ export interface DrawingStore {
 	saveAsset(chatId: string, bytes: Uint8Array, mimeType: "image/png" | "image/jpeg"): { assetId: string };
 	getAsset(chatId: string, assetId: string): { bytes: Uint8Array; mimeType: string } | null;
 	readDraft(chatId: string, callId: string): { scene: DrawingScene; rev: number } | null;
-	/** Optimistic write: ok only when baseRev equals the stored rev (0 = none yet). */
+	/** Optimistic write: ok only when baseRev equals the stored rev (0 = none yet). Throws on a scene validateDrawingScene refuses. */
 	writeDraft(
 		chatId: string,
 		callId: string,

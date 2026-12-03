@@ -99,6 +99,8 @@ export * from "./math-expr.ts";
 export * from "./exercise-core.ts";
 // canvas-core.ts (canvas workspace, PR 2): drawing scene contract, region grid, content ids - pure, browser-safe (pure-JS sha256).
 export * from "./canvas-core.ts";
+// notes-canvas.ts: the notes session kind and the three-way board merge - pure, browser-safe.
+export * from "./notes-canvas.ts";
 // photo.ts: a phone photo submitted as an image-only drawing (EXIF orientation, size caps, the one-image scene) - pure, browser-safe.
 export * from "./photo.ts";
 // attachments.ts: images and free drawings attached to messages and thinking (references, limits, type sniffing) - pure, browser-safe.

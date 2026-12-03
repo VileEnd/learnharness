@@ -1,6 +1,6 @@
 {
 	"name": "learnharness",
-	"version": "0.93.0",
+	"version": "0.94.0",
 	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "VileEnd",
@@ -24,6 +24,7 @@
 		"dev": "next dev -H localhost",
 		"build": "next build",
 		"start": "next start -H localhost",
+		"test:mutation": "stryker run",
 		"test": "NODE_ENV=test tsx --import ./tests/setup.ts --test tests/*.test.ts tests/*.test.tsx",
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
@@ -78,6 +79,7 @@
 	},
 	"devDependencies": {
 		"@next/eslint-plugin-next": "^16.4.6",
+		"@stryker-mutator/core": "^10.1.1",
 		"@tailwindcss/postcss": "^4.3.3",
 		"@types/d3-force": "^3.0.10",
 		"@types/d3-selection": "^3.0.11",

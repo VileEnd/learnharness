@@ -52,15 +52,18 @@ import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { parseAttachmentRefs, type AttachmentRef } from "./attachments.ts";
 
 /** The optional `attachments` field of an input or answer: absent, or a valid list (at most MAX_ATTACHMENTS
- *  well-formed references). An empty list reads as absent. */
-function parseOptionalAttachments(v: unknown, where: string): AttachmentRef[] | undefined {
+ *  well-formed references). An empty list reads as absent. A board snapshot (`board: true`) rides only a text
+ *  send (`allowBoard`); inputAppends further holds it to notes chats. */
+function parseOptionalAttachments(v: unknown, where: string, allowBoard = false): AttachmentRef[] | undefined {
 	if (v === undefined) return undefined;
+	let refs: AttachmentRef[];
 	try {
-		const refs = parseAttachmentRefs(v, where);
-		return refs.length > 0 ? refs : undefined;
+		refs = parseAttachmentRefs(v, where);
 	} catch (err) {
 		throw new ChatInputError((err as Error).message);
 	}
+	if (!allowBoard && refs.some((r) => r.board)) throw new ChatInputError(`${where}: a board snapshot rides only a text message`);
+	return refs.length > 0 ? refs : undefined;
 }
 
 /** One client-originated input event (the POST body's `input`). */
@@ -275,7 +278,7 @@ export function parseChatInput(input: unknown): ChatInput {
 	const i = input as Record<string, unknown>;
 	switch (i.type) {
 		case "text": {
-			const attachments = parseOptionalAttachments(i.attachments, "text input attachments");
+			const attachments = parseOptionalAttachments(i.attachments, "text input attachments", true);
 			if (typeof i.text !== "string" || (i.text.trim().length === 0 && !attachments)) {
 				throw new ChatInputError("text input requires non-empty text or an attachment");
 			}
@@ -416,6 +419,9 @@ export function inputAppends(
 ): LhMessage[] {
 	switch (input.type) {
 		case "text":
+			if (record.kind !== "notes" && input.attachments?.some((r) => r.board)) {
+				throw new ChatInputError("text input attachments: a board snapshot belongs to a notes session");
+			}
 			checkAttachmentsExist(record, input.attachments, deps, "text input");
 			return [...dismissalConclusion(record), newUserMessage(input.text, input.attachments)];
 		case "answer": {

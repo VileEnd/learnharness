@@ -249,6 +249,7 @@ export function UsageView({
 const KIND_LABEL: Record<UsageMonthView["sessions"][number]["kind"], string> = {
 	teach: "Teach",
 	practice: "Practice",
+	notes: "Notes",
 	deleted: "Deleted",
 };
 

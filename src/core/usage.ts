@@ -51,13 +51,15 @@ export function dayKey(at: string | Date): string {
 
 /** Purpose -> category. Accepts both the ModelRole spelling (demoBuilder,
  *  visualMaker) and the kebab-case spelling (demo-builder, visual-maker). */
-export function categoryOf(purpose: string, chatKind?: "teach" | "practice", chatId?: string): UsageCategory {
+export function categoryOf(purpose: string, chatKind?: "teach" | "practice" | "notes", chatId?: string): UsageCategory {
 	switch (purpose) {
 		case "prober":
 		case "teacher":
 			return "teaching";
 		case "practice":
 			return "practice";
+		case "notes":
+			return "teaching";
 		case "compaction":
 			return chatKind === "practice" ? "practice" : "teaching";
 		case "transcriber":

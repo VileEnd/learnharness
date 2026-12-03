@@ -14,8 +14,8 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
-import type { ChatListItem } from "../src/core/index.ts";
+import { KindFilterBar, NewSessionDoors, SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { groupSessions, type ChatListItem } from "../src/core/index.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
 	return {
@@ -182,5 +182,27 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+describe("notes in the sidebar", () => {
+	it("a notes row carries the notes marker; a teaching row does not", () => {
+		assert.match(render(item({ kind: "notes" })), /aria-label="Notes session"/);
+		assert.doesNotMatch(render(item({})), /Notes session/);
+	});
+
+	it("the New notes door goes to the notes draft", () => {
+		const go: string[] = [];
+		const html = renderToStaticMarkup(<NewSessionDoors onTeach={() => go.push("t")} onPractice={() => go.push("p")} onNotes={() => go.push("n")} />);
+		assert.match(html, /data-testid="new-session-notes"/);
+		assert.match(html, /New notes/);
+	});
+
+	it("the kind filter offers Notes, and it shows only notes rows", () => {
+		const html = renderToStaticMarkup(<KindFilterBar value="all" onChange={() => {}} />);
+		assert.match(html, /data-testid="kind-filter-notes"[^>]*>Notes</);
+		const chats = [item({ id: "a", kind: "teach" }), item({ id: "b", kind: "notes" })];
+		const g = groupSessions(chats, null, { kind: "notes", query: "", collapsed: new Set() });
+		assert.deepEqual(g.unfiled.map((c) => c.id), ["b"]);
 	});
 });

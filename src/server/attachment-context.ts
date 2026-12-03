@@ -152,8 +152,16 @@ export async function prepareAttachmentContext(
 			prepared.set(key(ref), await prepareOne(chatId, ref, engine, deps));
 		}),
 	);
+	// Every board snapshot repeats the whole board, so only the newest is described; an older one is its id
+	// (annotate can still target it).
+	let newestBoard: string | undefined;
+	for (const m of record.messages as readonly LhMessage[]) {
+		if ((m as { role?: string }).role !== "user") continue;
+		for (const ref of attachmentsOf(m)) if (ref.kind === "drawing" && ref.board === true) newestBoard = ref.id;
+	}
 	return {
 		resolve(ref) {
+			if (ref.kind === "drawing" && ref.board === true && ref.id !== newestBoard) return { earlierBoard: true };
 			const now = prepared.get(key(ref));
 			if (now) return now;
 			// An older attachment: its cached description only, read lazily (never a reader call).

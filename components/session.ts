@@ -28,9 +28,13 @@ export interface UseChatSessionOptions {
 	initiallyInFlight?: boolean;
 	/** Is this device canvas-capable (components/use-canvas-capable.ts)? Sent with every chat POST. */
 	canvasCapable?: boolean;
+	/** May the view continue an owed turn on its own (a job result landed with no client open)? False for
+	 *  notes (Ruling R8: quiet until asked): every continueIfOwed caller (mount, sync, reconnect, settle) is
+	 *  then a no-op. Default true. */
+	autoContinue?: boolean;
 }
 
-export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, canvasCapable = false }: UseChatSessionOptions) {
+export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, canvasCapable = false, autoContinue = true }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
@@ -126,7 +130,11 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 	// Resolves true once the server acknowledged the input; opening-message
 	// callers pass onAccepted to end their sessionStorage handover there.
 	const send = useCallback((input: ChatInput, onAccepted?: () => void) => model.send(input, undefined, onAccepted), [model]);
-	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
+	const autoContinueRef = useRef(autoContinue);
+	autoContinueRef.current = autoContinue;
+	const continueIfOwed = useCallback((record: readonly LhMessage[]) => {
+		if (autoContinueRef.current) void model.continueIfOwed(record);
+	}, [model]);
 	const steer = useCallback((text: string) => void model.steer(text), [model]);
 	const submitAnswer = useCallback(
 		(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string) =>

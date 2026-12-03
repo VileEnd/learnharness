@@ -23,6 +23,8 @@ export type CanvasEngineOptions = {
 	onPlace?: (tool: CanvasTool, at: Pt) => void;
 	onSelect?: (id: string | null) => void;
 	onViewChange?: (view: Viewport) => void;
+	/** A pointer gesture ended (a stroke, an erase, a pan, a tap; after its onChange): a deferred scene can land now. */
+	onGestureEnd?: () => void;
 	/** Decoded asset for an image object (null while loading: a placeholder is drawn). */
 	getImage?: (assetId: string) => CanvasImageSource | null;
 };
@@ -128,6 +130,20 @@ export class CanvasEngine {
 	}
 	getScene(): DrawingScene {
 		return this.scene;
+	}
+	/** A scene merged in from elsewhere (the board's server draft): the history is kept, every undo and redo entry
+	 *  rebased through `rebase`, so undo still steps back through HIS edits without dropping what was merged in.
+	 *  Like setScene, no onChange (the owner already knows). Never call it mid-gesture (isGesturing). */
+	mergeScene(next: DrawingScene, rebase: (entry: DrawingScene) => DrawingScene): void {
+		this.undoStack = this.undoStack.map(rebase);
+		this.redoStack = this.redoStack.map(rebase);
+		this.scene = next;
+		this.dirtyStatic = this.dirtyLive = true;
+		this.schedule();
+	}
+	/** A stroke, shape or erase is in progress: setScene now would drop it (the board defers its merges). */
+	isGesturing(): boolean {
+		return this.drawing !== null || this.erasing !== null;
 	}
 	/** An edit made OUTSIDE the engine (a typed-object overlay, a placement):
 	 *  the new scene joins the undo stack like a finished stroke. */
@@ -324,7 +340,12 @@ export class CanvasEngine {
 		if (!known) return;
 		if (this.pinch && (e.pointerId === this.pinch.a || e.pointerId === this.pinch.b)) this.pinch = null;
 		if (this.panning?.pointerId === e.pointerId) this.panning = null;
-		if (this.erasing?.pointerId === e.pointerId) {
+		this.release(e.pointerId, cancelled);
+		if (!this.isGesturing()) this.opts.onGestureEnd?.();
+	}
+
+	private release(pointerId: number, cancelled: boolean): void {
+		if (this.erasing?.pointerId === pointerId) {
 			const { before } = this.erasing;
 			this.erasing = null;
 			if (this.scene !== before) {
@@ -336,7 +357,7 @@ export class CanvasEngine {
 			return;
 		}
 		const d = this.drawing;
-		if (!d || d.pointerId !== e.pointerId) return;
+		if (!d || d.pointerId !== pointerId) return;
 		this.drawing = null;
 		this.dirtyLive = true;
 		this.schedule();
