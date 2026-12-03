@@ -364,6 +364,37 @@ describe("retireSource", () => {
 	});
 });
 
+describe("retireSource keeps connections", () => {
+	it("keeps the old source's chains between surviving concepts, under the new source", () => {
+		const graph = memoryGraphStore();
+		graph.upsertSource({ id: "old", filePath: "t", importedAt: AT });
+		graph.upsertSource({ id: "new", filePath: "t", importedAt: AT });
+		graph.appendNode(node("a", "old"));
+		graph.appendNode(node("a", "new"));
+		graph.appendNode(node("b", "old"));
+		graph.appendNode(node("b", "other"));
+		graph.appendNode(node("dead", "old"));
+		const chain = (id: string, premises: string[], conclusion: string, ...chats: string[]) => ({
+			id,
+			premises,
+			conclusion,
+			createdAt: AT,
+			provenance: chats.map((chatId) => ({ chatId, messageId: "m1" })),
+		});
+		graph.appendChain(chain("arg_1", ["a"], "b", "old"));
+		graph.appendChain(chain("arg_2", ["dead"], "a", "old"));
+		graph.appendChain(chain("arg_3", ["b"], "a", "new", "old"));
+
+		retireSource(graph, "old", "new");
+
+		const chains = graph.readChains();
+		const kept = chains.find((c) => c.id === "arg_1");
+		assert.deepEqual(kept?.provenance, [{ chatId: "new", messageId: "m1" }]);
+		assert.equal(chains.some((c) => c.id === "arg_2"), false);
+		assert.equal(chains.filter((c) => c.premises[0] === "b" && c.conclusion === "a").length, 1);
+	});
+});
+
 describe("provenance-free nodes survive a source deletion", () => {
 	const legacy = (id: string): GraphNode => ({ ...node(id, "x"), provenance: [] });
 	const seeded = () => {

@@ -62,6 +62,7 @@ import type {
 	GraphNode,
 	SessionCheckpoint,
 } from "./contracts.ts";
+import { chainKey } from "./graph.ts";
 import type { GraphStore } from "./ports.ts";
 
 /** The two deletion modes (owner-locked 2026-09-22). Machine-checkable on
@@ -94,7 +95,12 @@ const EMPTY_STATS: ChatDeletionStats = {
  * (the atomicity argument above); idempotent (a second run finds nothing
  * and returns zero stats).
  */
-export function deleteChatTraces(graphStore: GraphStore, chatId: string, mode: ChatDeleteMode): ChatDeletionStats {
+export function deleteChatTraces(
+	graphStore: GraphStore,
+	chatId: string,
+	mode: ChatDeleteMode,
+	opts: { reassignChainsTo?: string } = {},
+): ChatDeletionStats {
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") {
 		throw new Error(`Unknown deletion mode: ${mode as string}`);
 	}
@@ -198,19 +204,41 @@ export function deleteChatTraces(graphStore: GraphStore, chatId: string, mode: C
 	//    deletion leaves alone: destructive rewriting may not exceed the
 	//    deleted chat's blast radius.)
 	const deadNodes = new Set([...new Set(nodeLines.map((line) => line.id))].filter((id) => !live.has(id)));
+	//    With reassignChainsTo (a retired source's replacement), an assertion
+	//    this deletion would empty is instead kept, its points moved to the
+	//    replacement, when every member is live — unless a line with the same
+	//    chain key already carries the replacement's provenance (no duplicate).
 	const outChains: GraphChain[] = [];
+	const reassign: GraphChain[] = [];
+	const replacement = opts.reassignChainsTo;
 	for (const line of chainLines) {
 		if (deadNodes.has(line.conclusion) || line.premises.some((premise) => deadNodes.has(premise))) continue;
 		const points = line.provenance.filter((pt) => pt.chatId !== chatId);
 		// An assertion dies when THIS deletion empties its provenance — a
 		// line that already had no points is foreign/legacy data, not this
 		// chat's trace; it rides untouched.
-		if (line.provenance.length > 0 && points.length === 0) continue;
+		if (line.provenance.length > 0 && points.length === 0) {
+			if (replacement !== undefined) reassign.push(line);
+			continue;
+		}
 		outChains.push(points.length === line.provenance.length ? line : { ...line, provenance: points });
+	}
+	if (replacement !== undefined) {
+		const carried = new Set(
+			outChains
+				.filter((line) => line.provenance.some((pt) => pt.chatId === replacement))
+				.map((line) => chainKey(line.premises, line.conclusion)),
+		);
+		for (const line of reassign) {
+			const key = chainKey(line.premises, line.conclusion);
+			if (carried.has(key)) continue;
+			carried.add(key);
+			outChains.push({ ...line, provenance: line.provenance.map((pt) => ({ ...pt, chatId: replacement })) });
+		}
 	}
 
 	stats.nodesRemoved = [...new Set(nodeLines.map((line) => line.id))].filter((id) => !live.has(id)).length;
-	stats.chainsRemoved = chainLines.length - outChains.length;
+	stats.chainsRemoved = Math.max(0, chainLines.length - outChains.length);
 
 	// Topic rows die with their node (PR H); a surviving node keeps its rows.
 	const topicRows = graphStore.readTopics();
@@ -227,9 +255,11 @@ export function deleteChatTraces(graphStore: GraphStore, chatId: string, mode: C
 	//    implication node carries the chain's arg_ id — stale resting spots
 	//    would pin nothing; pruning keeps the ledger honest and the
 	//    revision moving for exactly the right reason).
+	//    (A reassigned line is a new object under the same id: it is not dead.)
+	const reassignedIds = new Set(outChains.filter((line) => !chainLines.includes(line)).map((line) => line.id));
 	const deadChainIds = new Set(
 		chainLines
-			.filter((line) => !outChains.includes(line))
+			.filter((line) => !outChains.includes(line) && !reassignedIds.has(line.id))
 			.map((line) => line.id),
 	);
 	const positions = graphStore.readPositions();
@@ -256,7 +286,7 @@ export function deleteChatTraces(graphStore: GraphStore, chatId: string, mode: C
  * counts. Synchronous for the same reason as deleteChatTraces.
  */
 export function retireSource(graphStore: GraphStore, oldId: string, replacementId: string): ChatDeletionStats {
-	const stats = deleteChatTraces(graphStore, oldId, "delete-nodes");
+	const stats = deleteChatTraces(graphStore, oldId, "delete-nodes", { reassignChainsTo: replacementId });
 	const old = graphStore.readSources().find((s) => s.id === oldId);
 	for (const entry of old?.extractions ?? []) graphStore.appendSourceUsage(replacementId, entry);
 	graphStore.removeSource(oldId);
