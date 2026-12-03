@@ -1,0 +1,99 @@
+/**
+ * The extraction rig's pure parts (scripts/extraction-rig/): metrics, report,
+ * relay checks, config, stretches and the cost estimate. The rig's paid runs
+ * never run here: nothing in this file touches the network.
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+	bundledName,
+	renderReport,
+	runMetrics,
+	summarize,
+	taskShapedName,
+	type RigNode,
+	type RunMetrics,
+} from "../scripts/extraction-rig/metrics.ts";
+
+const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+describe("extraction rig: name heuristics", () => {
+	it("flags names that join several ideas", () => {
+		for (const name of ["FIRST/FOLLOW/neutralisierbar", "Dominatoren und natürliche Schleifen", "FIRST, FOLLOW, neutralisierbar", "mitosis and meiosis"]) {
+			assert.equal(bundledName(name), true, name);
+		}
+		for (const name of ["FIRST-Menge", "LL(1) ⊂ LR(1)", "Satz von Lagrange", "Implikation als ¬A ∨ B", "Regular expression to ε-NFA"]) {
+			assert.equal(bundledName(name), false, name);
+		}
+	});
+
+	it("flags names that point at one task or instance", () => {
+		for (const name of ["ggT(1346,200)", "Eulersche Phi-Funktion von 125", "Regex und NEA für Aufgabe (c)", "Potenzmengenkonstruktion für den NEA der Aufgabe"]) {
+			assert.equal(taskShapedName(name), true, name);
+		}
+		for (const name of ["LR(1) ⊊ eindeutige kontextfreie Sprachen", "SLR(1)-Parser", "Eulersche φ-Funktion", "Satz von Lagrange"]) {
+			assert.equal(taskShapedName(name), false, name);
+		}
+	});
+});
+
+describe("extraction rig: one run's metrics", () => {
+	it("counts concepts, new and linked ones, hit sections and anchors from provenance", () => {
+		const nodes: RigNode[] = [
+			{ id: "n1", name: "Alpha", provenance: [{ chatId: "rs", section: "s3" }] },
+			{ id: "n2", name: "Beta", provenance: [{ chatId: "other" }, { chatId: "rs" }] },
+			{ id: "n3", name: "Gamma", provenance: [{ chatId: "other" }] },
+			{ id: "n4", name: "Delta", provenance: [{ chatId: "rs", section: "s4" }] },
+		];
+		const m = runMetrics({ nodes, chains: [], runSource: "rs", sections: ["s3", "s4", "s5"], anchors: { A: "n2" }, costUsd: 0.05, tokens });
+		assert.equal(m.concepts, 3);
+		assert.equal(m.new, 2);
+		assert.equal(m.linked, 1);
+		assert.equal(m.linkRate, 1 / 3);
+		assert.equal(m.sectionsHit, 2);
+		assert.deepEqual(m.emptySections, ["s5"]);
+		assert.deepEqual(m.anchorHits, { A: true });
+	});
+});
+
+const run = (concepts: number, extra: Partial<RunMetrics> = {}): RunMetrics => ({
+	concepts,
+	new: 0,
+	linked: 0,
+	linkRate: 0,
+	sectionsHit: 0,
+	sectionsTotal: 0,
+	emptySections: [],
+	bundled: [],
+	taskNamed: [],
+	chains: 0,
+	anchorHits: {},
+	costUsd: 0.1,
+	tokens,
+	...extra,
+});
+
+describe("extraction rig: summary and report", () => {
+	it("averages successful runs, lists failures and bills every run", () => {
+		const s = summarize([run(4), run(10), run(0, { error: "the extractor never submitted findings", costUsd: 0.02 })]);
+		assert.deepEqual(s.numbers.concepts, { mean: 7, min: 4, max: 10 });
+		assert.deepEqual(s.failures, ["the extractor never submitted findings"]);
+		assert.equal(Math.round(s.costUsd * 100) / 100, 0.22);
+	});
+
+	it("renders the link rate, anchor hits and skipped runs", () => {
+		const base = summarize([run(3, { anchorHits: { A: true } }), run(3, { anchorHits: { A: false } })]);
+		const candidate = summarize([run(5, { anchorHits: { A: true } }), run(5, { anchorHits: { A: true } })]);
+		const md = renderReport({
+			snapshotAt: "2026-12-03T21:00:00Z",
+			base: "origin/main",
+			candidate: "split-wording",
+			cases: [{ name: "exam", base, candidate }],
+			skippedRuns: 3,
+			totalUsd: 0.4,
+		});
+		assert.match(md, /\| linkRate \|/);
+		assert.match(md, /A: 1 of 2/);
+		assert.match(md, /skipped 3 runs/);
+	});
+});
