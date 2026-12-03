@@ -552,22 +552,40 @@ describe("live sim: no drift from re-running a settled layout", () => {
 	});
 });
 
-describe("cameraShowsNoNodes: re-frame a saved camera that shows nothing", () => {
-	const nodes = [
-		{ x: 0, y: 0 },
-		{ x: 100, y: 50 },
-	];
-	it("a camera on the nodes shows them", () => {
-		assert.equal(cameraShowsNoNodes(nodes, { k: 1, x: 10, y: 10 }, 400, 300), false);
+describe("cameraShowsNoNodes: re-frame a saved camera that misses the graph", () => {
+	const bbox = { minX: 0, maxX: 10_000, minY: 0, maxY: 5_000 };
+	it("a camera on the graph keeps it", () => {
+		assert.equal(cameraShowsNoNodes(bbox, 20, { k: 0.05, x: 10, y: 10 }, 400, 300), false);
 	});
-	it("a camera far from every node shows none", () => {
-		assert.equal(cameraShowsNoNodes(nodes, { k: 0.5, x: 0, y: -40_000 }, 400, 300), true);
+	it("a camera zoomed into empty space inside the graph is legitimate", () => {
+		assert.equal(cameraShowsNoNodes(bbox, 20, { k: 2, x: -10_000, y: -5_000 }, 400, 300), false);
 	});
-	it("one node in view is enough", () => {
-		assert.equal(cameraShowsNoNodes(nodes, { k: 1, x: -90, y: -40 }, 400, 300), false);
+	it("a camera far from the graph re-frames", () => {
+		assert.equal(cameraShowsNoNodes(bbox, 20, { k: 0.5, x: 0, y: -40_000 }, 400, 300), true);
 	});
-	it("no nodes is not an empty view (nothing to frame)", () => {
-		assert.equal(cameraShowsNoNodes([], { k: 1, x: 0, y: 0 }, 400, 300), false);
+	it("the label pad counts: a camera just past the bbox but on the labels keeps it", () => {
+		// The bbox ends 10px above the viewport's top edge; labels reach 20 world units further.
+		const t = { k: 1, x: 0, y: -5_010 };
+		assert.equal(cameraShowsNoNodes(bbox, 0, t, 400, 300), true);
+		assert.equal(cameraShowsNoNodes(bbox, 20, t, 400, 300), false);
+	});
+	it("no nodes (an empty bbox) is not an empty view", () => {
+		assert.equal(cameraShowsNoNodes({ minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity }, 20, { k: 1, x: 0, y: 0 }, 400, 300), false);
+	});
+});
+
+describe("holdCentroid lets a drag pull the neighbours along", () => {
+	it("a pinned node's neighbour follows it", () => {
+		const nodes: LayoutNode[] = [
+			{ id: "a", x: 0, y: 0 },
+			{ id: "b", x: 30, y: 0 },
+		];
+		const sim = createGraphSimulation(nodes, [{ from: "a", to: "b" }], { holdCentroid: true });
+		nodes[0]!.fx = 1000;
+		nodes[0]!.fy = 0;
+		sim.alphaTarget(0.3);
+		for (let i = 0; i < 200; i++) sim.tick();
+		assert.ok(nodes[1]!.x! > 600, `neighbour stopped at ${nodes[1]!.x}`);
 	});
 });
 

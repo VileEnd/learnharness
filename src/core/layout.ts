@@ -225,8 +225,8 @@ export interface SimOptions {
 	 *  tick removes the free nodes' mean velocity, so the forces reshape the
 	 *  layout but never translate it (Barnes-Hut's approximate repulsion and
 	 *  the orphan-only pulls are not momentum-neutral; re-run often enough,
-	 *  their net push walked the graph away: 0.95.1). Pinned (dragged) nodes
-	 *  are left alone. */
+	 *  their net push walked the graph away: 0.95.1). Off while any node is
+	 *  pinned: during a drag the neighbours must follow the dragged node. */
 	holdCentroid?: boolean;
 }
 
@@ -552,11 +552,13 @@ export function createGraphSimulation(
 	// every other force's velocity change for the tick.
 	if (options.holdCentroid) {
 		sim.force("holdCentroid", () => {
+			// A drag pins a node: the free nodes' momentum is the drag's
+			// pull on its neighbours, so leave it alone until release.
+			for (const n of nodes) if (n.fx != null || n.fy != null) return;
 			let sx = 0;
 			let sy = 0;
 			let count = 0;
 			for (const n of nodes) {
-				if (n.fx != null || n.fy != null) continue;
 				sx += n.vx ?? 0;
 				sy += n.vy ?? 0;
 				count++;
@@ -565,7 +567,6 @@ export function createGraphSimulation(
 			const mx = sx / count;
 			const my = sy / count;
 			for (const n of nodes) {
-				if (n.fx != null || n.fy != null) continue;
 				n.vx = (n.vx ?? 0) - mx;
 				n.vy = (n.vy ?? 0) - my;
 			}

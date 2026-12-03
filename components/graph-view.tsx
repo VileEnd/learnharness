@@ -913,7 +913,9 @@ export function GraphView({
 		}).catch((err) => console.error("[graph] settings save failed:", err));
 	};
 	useEffect(() => {
-		fetch("/api/graph/render-settings")
+		// Bounded: a stalled request falls back to the defaults, and the
+		// graph fetch (which waits for this) still goes out.
+		fetch("/api/graph/render-settings", { signal: AbortSignal.timeout(5000) })
 			.then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
 			.then((raw) => {
 				// Apply only if the user hasn't already moved a slider —

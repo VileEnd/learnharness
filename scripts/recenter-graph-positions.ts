@@ -20,6 +20,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { GraphChain, GraphNode, Position } from "../src/core/contracts.ts";
+import { CURRENT_GRAPH_FORMAT_VERSION } from "../src/core/contracts/graph.ts";
 import { deriveView, getGraph } from "../src/core/graph.ts";
 import { writeFileAtomicSync } from "../src/store/atomic-write.ts";
 
@@ -44,8 +45,9 @@ function readJsonl(file: string): unknown[] {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(file, "utf-8");
-	} catch {
-		return [];
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return []; // no ledger yet
+		throw err;
 	}
 	const out: unknown[] = [];
 	for (const line of raw.split("\n")) {
@@ -67,8 +69,23 @@ const isChain = (v: unknown): v is GraphChain =>
 const isPosition = (v: unknown): v is Position =>
 	isRecord(v) && typeof v.x === "number" && Number.isFinite(v.x) && typeof v.y === "number" && Number.isFinite(v.y);
 
+/** The app's honest refusal (store/graph-format.ts): a dir stamped by a
+ *  newer build is not ours to rewrite. No or corrupt stamp = v1. */
+function assertFormat(graphDir: string): void {
+	let version: unknown = null;
+	try {
+		version = (JSON.parse(fs.readFileSync(path.join(graphDir, "format.json"), "utf-8")) as { version?: unknown }).version;
+	} catch {
+		return;
+	}
+	if (typeof version === "number" && Number.isInteger(version) && version > CURRENT_GRAPH_FORMAT_VERSION) {
+		throw new Error(`${graphDir} is stamped with graph format ${version}; this checkout understands ${CURRENT_GRAPH_FORMAT_VERSION}. Update the checkout first.`);
+	}
+}
+
 export function recenterGraphPositions(dir: string, options: { dryRun?: boolean; now?: Date } = {}): RecenterResult {
 	const graphDir = graphDirOf(dir);
+	assertFormat(graphDir);
 	const positionsFile = path.join(graphDir, "positions.json");
 	const raw: unknown = JSON.parse(fs.readFileSync(positionsFile, "utf-8"));
 	if (!isRecord(raw) || !isRecord(raw.positions)) throw new Error(`${positionsFile} has no positions map`);
@@ -79,6 +96,11 @@ export function recenterGraphPositions(dir: string, options: { dryRun?: boolean;
 		readChains: () => readJsonl(path.join(graphDir, "chains.jsonl")).filter(isChain),
 	});
 	const drawn = new Set(deriveView(graph).nodes.map((n) => n.id));
+	// Nothing drawn but positions exist: the ledgers did not read (wrong
+	// dir, unreadable lines). Dropping everything would be wrong; stop.
+	if (drawn.size === 0 && Object.keys(raw.positions).length > 0) {
+		throw new Error(`No drawn nodes in ${graphDir} but positions exist: refusing to drop them all (nothing written).`);
+	}
 
 	const kept: Record<string, Position> = {};
 	let dropped = 0;

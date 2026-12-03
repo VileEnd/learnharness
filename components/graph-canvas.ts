@@ -885,22 +885,24 @@ export function liveSimOptions(
 	};
 }
 
-/** True when the camera `t` shows none of `nodes` on a w×h canvas: a saved
- *  camera that no longer frames the graph (moved data, another device's
- *  size) would open on a blank canvas. Exported for tests. */
+/** True when the camera `t` misses the whole graph on a w×h canvas: the
+ *  world bbox, padded by `pad` world units (discs and labels), does not
+ *  intersect the viewport. A saved camera that no longer frames the graph
+ *  (moved data) would open on a blank canvas; a camera zoomed into empty
+ *  space INSIDE the graph is the user's own and stays. Exported for tests. */
 export function cameraShowsNoNodes(
-	nodes: ReadonlyArray<{ x: number; y: number }>,
+	bbox: { minX: number; maxX: number; minY: number; maxY: number },
+	pad: number,
 	t: { k: number; x: number; y: number },
 	w: number,
 	h: number,
 ): boolean {
-	if (nodes.length === 0) return false;
-	for (const n of nodes) {
-		const sx = n.x * t.k + t.x;
-		const sy = n.y * t.k + t.y;
-		if (sx >= 0 && sx <= w && sy >= 0 && sy <= h) return false;
-	}
-	return true;
+	if (!(bbox.minX <= bbox.maxX && bbox.minY <= bbox.maxY)) return false; // no nodes: nothing to frame
+	const left = (bbox.minX - pad) * t.k + t.x;
+	const right = (bbox.maxX + pad) * t.k + t.x;
+	const top = (bbox.minY - pad) * t.k + t.y;
+	const bottom = (bbox.maxY + pad) * t.k + t.y;
+	return right < 0 || left > w || bottom < 0 || top > h;
 }
 
 export class GraphCanvasRenderer {
@@ -1375,12 +1377,15 @@ export class GraphCanvasRenderer {
 	 *  opening on a blank canvas. Runs once, on the first data, as soon as
 	 *  the canvas has a size; a later refetch never undoes the user's pan. */
 	private dropEmptyCamera(): void {
-		if (!this.viewCheckPending || !this.data) return;
+		if (!this.viewCheckPending || !this.data || !this.worldBBox) return;
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
 		if (w < 10 || h < 10) return; // the ResizeObserver retries
 		this.viewCheckPending = false;
-		if (cameraShowsNoNodes(this.data.nodes, this.transform, w, h)) {
+		// Pad: a disc plus a few wrapped label lines below it.
+		const s = this.settings ?? DEFAULT_RENDER_SETTINGS;
+		const pad = s.nodeSize + LABEL_GAP + 3 * s.labelSize * LABEL_LINE_HEIGHT;
+		if (cameraShowsNoNodes(this.worldBBox, pad, this.transform, w, h)) {
 			this.hasFit = false;
 			this.userMoved = false;
 		}

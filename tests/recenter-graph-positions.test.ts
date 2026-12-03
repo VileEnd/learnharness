@@ -55,6 +55,21 @@ test("recentres on the drawn nodes' centroid, keeps arg_ nodes, drops gone ids, 
 	assert.equal(fs.readFileSync(r.backup, "utf8"), before);
 });
 
+test("no drawn nodes but positions present: aborts and writes nothing", () => {
+	const dir = makeDir();
+	fs.writeFileSync(path.join(dir, "graph", "nodes.jsonl"), "");
+	const before = fs.readFileSync(path.join(dir, "graph", "positions.json"), "utf8");
+	assert.throws(() => recenterGraphPositions(dir), /refusing/);
+	assert.equal(fs.readFileSync(path.join(dir, "graph", "positions.json"), "utf8"), before);
+	assert.deepEqual(fs.readdirSync(path.join(dir, "graph")).filter((f) => f.includes(".bak-")), []);
+});
+
+test("refuses a graph dir stamped by a newer build", () => {
+	const dir = makeDir();
+	fs.writeFileSync(path.join(dir, "graph", "format.json"), JSON.stringify({ version: 999 }));
+	assert.throws(() => recenterGraphPositions(dir, { dryRun: true }), /format 999/);
+});
+
 test("accepts the graph folder itself", () => {
 	const dir = makeDir();
 	assert.equal(recenterGraphPositions(path.join(dir, "graph"), { dryRun: true }).kept, 4);
