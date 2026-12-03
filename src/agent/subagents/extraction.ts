@@ -542,18 +542,22 @@ export const EXERCISE_RULE =
 	"never findings - and never solve a task yourself, not even to check it. What an exercise contributes is the general " +
 	"ideas a correct solution rests on: the definitions, methods and results it requires, each stated in general form as " +
 	"a reference would state it. Submit those; they are matched to the learner's existing concepts, which is how the " +
-	"exercise gets linked to what it practises. Course organisation - dates, deadlines, points, grading and bonus rules, " +
+	"exercise gets linked to what it practises. Do this for every task, also in an exam or sheet that only asks and never " +
+	"explains: name what each task requires (the definition it applies, the method or algorithm it runs, the result it " +
+	"uses), even when the document states none of it. Course organisation - dates, deadlines, points, grading and bonus rules, " +
 	"contacts, how the course runs - is not knowledge either: drop it.";
 
 /** One idea per proposition, under the name the subject uses (0.96.1):
  *  the auditor links findings to existing concepts by identity only, so a
- *  bundle ("FIRST/FOLLOW/nullable") or a task-shaped name matches nothing in
+ *  bundle ("mitosis and meiosis") or a task-shaped name matches nothing in
  *  the learner's script and stands apart from it. Larger stretches (0.96.0
  *  packing) also tempted the extractor to fold small general rules into the
- *  result they serve. Documents and notes only. */
+ *  result they serve. Documents and notes only. The examples come from
+ *  outside the learner's subjects (0.96.2): course-specific ones read as
+ *  "skip this topic", and an exam on exactly those topics lost its links. */
 export const ONE_IDEA_RULE =
-	"ONE IDEA PER PROPOSITION, UNDER ITS STANDARD NAME. A proposition whose name joins several ideas (\"FIRST/FOLLOW/" +
-	"nullable\", \"dominators and natural loops\") is several propositions: submit each on its own. Name each with the " +
+	"ONE IDEA PER PROPOSITION, UNDER ITS STANDARD NAME. A proposition whose name joins several ideas (\"mitosis and " +
+	"meiosis\", \"oxidation/reduction\") is several propositions: submit each on its own. Name each with the " +
 	"term a textbook of the subject prints for it, never a label for this task or this stretch, so it meets the same idea " +
 	"in the learner's other material. A long stretch does not lower the bar: each general rule it states that an argument " +
 	"uses (a law or property such as reflexivity or transitivity, the form of a recurrence) is its own proposition, next " +

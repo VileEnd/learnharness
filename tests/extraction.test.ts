@@ -3199,6 +3199,11 @@ describe("exercise rule", () => {
 		assert.match(ONE_IDEA_RULE, /textbook/);
 		assert.match(ONE_IDEA_RULE, /reflexivity/);
 	});
+	it("an exam or sheet that only asks is still linked: every task submits what it requires", () => {
+		assert.match(EXERCISE_RULE, /every task, also in an exam or sheet that only asks/);
+		// The bundling examples come from outside the learner's subjects, so they never read as "skip this topic".
+		assert.match(ONE_IDEA_RULE, /mitosis and meiosis/);
+	});
 });
 
 describe("session topics (PR 4)", () => {
