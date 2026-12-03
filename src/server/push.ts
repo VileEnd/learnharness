@@ -34,7 +34,7 @@ const TTL_SECONDS = 60 * 60;
 export type PushEvent =
 	| { kind: "turn"; chatId: string; title: string }
 	| { kind: "job"; chatId: string; jobKind: string; status: "done" | "error"; title: string }
-	| { kind: "extraction"; label: string; status: "done" | "error" };
+	| { kind: "extraction"; label: string; status: "done" | "error"; reason?: string };
 
 export interface PushPayload {
 	title: string;
@@ -147,7 +147,7 @@ export function payloadFor(event: PushEvent): PushPayload {
 		case "extraction":
 			return {
 				title: "LearnHarness",
-				body: event.status === "done" ? `${event.label}: added to your graph` : `${event.label}: could not finish`,
+				body: event.status === "done" ? `${event.label}: added to your graph` : `${event.label}: ${event.reason ?? "could not finish"}`,
 				url: "/",
 				tag: "extraction",
 			};

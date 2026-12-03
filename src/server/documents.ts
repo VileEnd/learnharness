@@ -45,7 +45,7 @@ import {
 } from "../core/documents.ts";
 import type { Fingerprint } from "../core/documents.ts";
 import { isNowebFile, isRawNoweb, nowebToMarkdown } from "../core/noweb.ts";
-import { FACTORY_SETTINGS, isPolicyRefusal, ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
+import { FACTORY_SETTINGS, isPolicyRefusal, keyRejectionOf, ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 import type { NotesImportInput } from "../agent/subagents/extraction.ts";
 import { NotesImportError } from "../agent/subagents/extraction.ts";
 import { chunkDocument } from "../agent/subagents/section-chunks.ts";
@@ -410,7 +410,7 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		return work().catch((err: unknown) => {
 			const completion = failureOf(err);
 			// Side-channel law: the learner hears about a failed background import by push.
-			void Promise.resolve(deps.notify({ kind: "extraction", label, status: "error" })).catch(() => {});
+			void Promise.resolve(deps.notify({ kind: "extraction", label, status: "error", reason: keyRejectionOf(err)?.message })).catch(() => {});
 			return completion;
 		});
 	}

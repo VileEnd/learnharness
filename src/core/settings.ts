@@ -193,6 +193,38 @@ export class ProviderKeyMissingError extends Error {
 	}
 }
 
+/** A provider answered the call with a rejected credential (revoked or wrong
+ *  key). Unlike a missing key this is only learned from the provider's reply,
+ *  so the run that met it stops at once instead of retrying every piece. */
+export class ProviderKeyRejectedError extends Error {
+	readonly provider: string;
+	constructor(provider: string, options?: ErrorOptions) {
+		const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
+		super(`The ${label} API key was rejected. Update it in Settings → API keys, then re-extract.`, options);
+		this.name = "ProviderKeyRejectedError";
+		this.provider = provider;
+	}
+}
+/** True for a provider error text that means the key itself was refused:
+ *  401, or 403 with an authentication or permission error. */
+export function isKeyRejectionMessage(message: string): boolean {
+	const text = message.trimStart();
+	if (text.startsWith("401")) return true;
+	if (text.startsWith("403") && (text.includes("permission_error") || text.includes("authentication_error"))) return true;
+	return (
+		text.includes("authentication_error") ||
+		text.includes("invalid x-api-key") ||
+		text.includes("invalid_api_key") ||
+		text.includes("Incorrect API key")
+	);
+}
+/** The key rejection behind an error: the error itself or its `cause`. */
+export function keyRejectionOf(err: unknown): ProviderKeyRejectedError | undefined {
+	if (err instanceof ProviderKeyRejectedError) return err;
+	if (err instanceof Error && err.cause instanceof ProviderKeyRejectedError) return err.cause;
+	return undefined;
+}
+
 /** The monthly spending cap refusal (multi-user design §10): a restricted
  *  user at or over their cap. HTTP callers get 403 + this JSON; background
  *  work catches the typed error below as a contained failure. Same envelope

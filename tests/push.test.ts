@@ -19,7 +19,7 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-push-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { pushStore } = await import("../src/store/push.ts");
-const { notify, pushPublicKey, subscribe, unsubscribe } = await import("../src/server/push.ts");
+const { notify, payloadFor, pushPublicKey, subscribe, unsubscribe } = await import("../src/server/push.ts");
 const { outboundOverride } = await import("../src/agent/outbound.ts");
 
 // Every name resolves to a documentation address (public to the guard),
@@ -76,6 +76,12 @@ describe("notify", () => {
 			{ title: "Algebra", body: "research failed", url: "/chat/c1", tag: "chat:c1" },
 			{ title: "LearnHarness", body: "notes.md: added to your graph", url: "/", tag: "extraction" },
 		]);
+	});
+
+	it("an extraction failure names its reason, else stays generic", () => {
+		const reason = "The Anthropic API key was rejected. Update it in Settings → API keys, then re-extract.";
+		assert.equal(payloadFor({ kind: "extraction", label: "Klausur", status: "error", reason }).body, `Klausur: ${reason}`);
+		assert.equal(payloadFor({ kind: "extraction", label: "Klausur", status: "error" }).body, "Klausur: could not finish");
 	});
 
 	it("prunes subscriptions on 404/410, keeps them on other failures, and never throws", async () => {

@@ -9,7 +9,9 @@ import {
 	FACTORY_SETTINGS,
 	ModelsNotConfiguredError,
 	ProviderKeyMissingError,
+	type ProviderKeyRejectedError,
 	isPolicyRefusal,
+	keyRejectionOf,
 	ROLE_SLOT,
 	type ModelSlotName,
 	type ProviderKeyMissing,
@@ -946,7 +948,7 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  notes imports that merged something or failed, and for chat runs that
 	 *  failed - never for aborts, refusals, or routine chat runs. A side
 	 *  channel: a throwing callback is swallowed. */
-	onRunFinished?: (run: { label: string; status: "done" | "error" }) => void;
+	onRunFinished?: (run: { label: string; status: "done" | "error"; reason?: string }) => void;
 	/** Cheap-slot topic canonicalisation (the topicist's `canonicalize`): maps
 	 *  a session's PROPOSED topics onto the library's existing ones BEFORE the
 	 *  merge. Optional and best effort: absent or failing, the labels are only
@@ -1121,9 +1123,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	}
 
 	/** Report a notable run outcome (see ExtractionPipelineDeps.onRunFinished). */
-	function reportRun(label: string, status: "done" | "error"): void {
+	function reportRun(label: string, status: "done" | "error", reason?: string): void {
 		try {
-			deps.onRunFinished?.({ label, status });
+			deps.onRunFinished?.({ label, status, ...(reason ? { reason } : {}) });
 		} catch {
 			/* side channel - never touches the run */
 		}
@@ -1464,6 +1466,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			let failed = 0;
 			let skipped = 0;
+			let rejection: ProviderKeyRejectedError | undefined;
 			for (const [batchIndex, batch] of batches.entries()) {
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
 				const failureKey = registryKey(`${chatId}:${batchTag(batch)}`);
@@ -1550,6 +1553,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					// un-aborted jobs and hang — stop here. Isolated
 					// FAILURES keep going (siblings still merge).
 					if (err instanceof Error && err.name === "AbortError") break;
+					// A rejected key fails every later batch the same way: stop.
+					if (keyRejectionOf(err)) {
+						rejection = keyRejectionOf(err);
+						failed++;
+						break;
+					}
 					// Refusals (models, keys, policy) are not the batch's fault.
 					if (isReportable(err)) {
 						failures.set(failureKey, (failures.get(failureKey) ?? 0) + 1);
@@ -1561,6 +1570,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// Nothing merged: every batch failed or was skipped. Reported when
 			// this run itself failed a batch; a run that only skipped batches
 			// cost nothing and has nothing new to say.
+			// Rethrown to the catch below, which reports it with its reason.
+			if (rejection) throw rejection;
 			if (failed > 0 && failed + skipped === batches.length)
 				reportRun(record.title || "Session", "error");
 			console.info(
@@ -1574,7 +1585,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// job — merged batches stay covered, partial usage persists per
 			// job, the aggregate returns what actually merged.
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
-			if (isReportable(err)) reportRun(chatStore.getChat(chatId)?.title || "Session", "error");
+			if (isReportable(err)) reportRun(chatStore.getChat(chatId)?.title || "Session", "error", keyRejectionOf(err)?.message);
 			throw err;
 		} finally {
 			inFlight.delete(chatId);
@@ -1762,6 +1773,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					// Same source-wide-abort law as the chat door: stop the
 					// run; isolated failures keep going.
 					if (failure instanceof Error && failure.name === "AbortError") break;
+					// A rejected key fails every later chunk the same way: stop.
+					if (keyRejectionOf(failure)) break;
 				}
 			}
 			// One layout pass for the whole run (it is a long synchronous
@@ -1774,6 +1787,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (rejected.length > 0 || settled.length !== chunks.length) {
 				const aborted = rejected.some((r) => r.reason instanceof Error && r.reason.name === "AbortError");
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
+				const rejection = rejected.map((r) => keyRejectionOf(r.reason)).find((r) => r !== undefined);
+				if (rejection) throw new NotesImportError(outcome, mergedStats, rejection.message, { cause: rejection });
 				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
 			}
@@ -1785,7 +1800,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return stats;
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
-			if (isReportable(err)) reportRun(input.reportAs, "error");
+			if (isReportable(err)) reportRun(input.reportAs, "error", keyRejectionOf(err)?.message);
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError || isPolicyRefusal(err)) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });

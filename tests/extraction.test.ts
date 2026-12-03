@@ -64,7 +64,7 @@ import {
 	EXERCISE_RULE,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
-import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
+import { keyRejectionOf, ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { subscribe } from "../src/core/events.ts";
@@ -2881,6 +2881,40 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(calls, 2);
 		assert.equal(ledgers.readNodes().length, 1);
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+	});
+
+	const REJECTED = {
+		...fauxAssistantMessage(""),
+		stopReason: "error" as const,
+		errorMessage: '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+		content: [],
+	};
+
+	it("a rejected key stops a notes import at the first chunk and names the reason", async () => {
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : fauxEngine([() => { calls++; return REJECTED; }]),
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), (error) => {
+			assert.ok(error instanceof NotesImportError);
+			assert.match(error.message, /API key was rejected/);
+			assert.ok(keyRejectionOf(error));
+			return true;
+		});
+		assert.equal(calls, 1);
+	});
+
+	it("a key rejected by the auditor stops the run too", async () => {
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			engineFor: (role) => role === "auditor" ? fauxEngine([() => { calls++; return REJECTED; }]) : submitModel("submit_findings", NOTES_FINDINGS),
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), /API key was rejected/);
+		assert.equal(calls, 1);
 	});
 
 	for (const abortAt of [1, 2]) it(`abort in chunk ${abortAt} survives a usage-persistence error and stops later chunks`, async () => {
