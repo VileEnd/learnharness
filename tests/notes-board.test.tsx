@@ -9,7 +9,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, before, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
-import { annotationsOf, drawingIdsOfRecord, resolveTargetRect, type DrawingObject, type DrawingScene } from "../src/core";
+import { annotationsOf, boardSnapshotIdsOfRecord, drawingIdsOfRecord, resolveTargetRect, type DrawingObject, type DrawingScene } from "../src/core";
 import { patchObject } from "../components/canvas/object-edit.ts";
 import { pickBoardDraft } from "../components/canvas/draft.ts";
 
@@ -260,24 +260,30 @@ describe("board mode", () => {
 
 // ---- teacher ink on the live board ----
 
-const snapshot = (drawingId: string) => ({ role: "custom", customType: "notes-snapshot", content: "", details: { drawingId } });
+/** A notes send: the board snapshot rides the user message as a `board: true` drawing (Ruling R6). */
+const snapshot = (drawingId: string) => ({ role: "user", content: "Check this.", attachments: [{ kind: "drawing", id: drawingId, board: true }] });
+/** A free drawing the learner attached from the pad: never a board snapshot. */
+const freeDrawing = (drawingId: string) => ({ role: "user", content: "look", attachments: [{ kind: "drawing", id: drawingId }] });
 const annotate = (callId: string, drawingId: string, marks: unknown[]) => [
 	{ role: "assistant", content: [{ type: "toolCall", id: callId, name: "annotate", arguments: { drawingId, marks } }] },
 	{ role: "toolResult", toolCallId: callId, toolName: "annotate", content: [{ type: "text", text: "ok" }], isError: false, details: { ok: true } },
 ];
 
+const D1 = "drw_000000000001";
+const D2 = "drw_000000000002";
+
 describe("notesMarksOf (Review Focus 2)", () => {
 	const snap = scene(text("o1"), text("o2"), text("o9"), stroke("s7"));
-	const snaps = new Map([["drw_1", snap]]);
+	const snaps = new Map([[D1, snap]]);
 	const record = [
-		snapshot("drw_1"),
-		...annotate("call_a", "drw_1", [{ kind: "circle", target: { object: "o1" } }, { kind: "cross", target: { object: "o9" } }]),
-		...annotate("call_b", "drw_1", [{ kind: "note", target: { object: "o2" }, label: "why?" }]),
-		...annotate("call_c", "drw_1", [{ kind: "check", target: { cell: "A1" } }, { kind: "arrow", from: { object: "o1" }, to: { object: "o9" } }]),
+		snapshot(D1),
+		...annotate("call_a", D1, [{ kind: "circle", target: { object: "o1" } }, { kind: "cross", target: { object: "o9" } }]),
+		...annotate("call_b", D1, [{ kind: "note", target: { object: "o2" }, label: "why?" }]),
+		...annotate("call_c", D1, [{ kind: "check", target: { cell: "A1" } }, { kind: "arrow", from: { object: "o1" }, to: { object: "o9" } }]),
 	];
 	it("folds every snapshot's annotations (the record has them)", () => {
-		assert.deepEqual(drawingIdsOfRecord(record), ["drw_1"]);
-		assert.equal(annotationsOf(record, "drw_1").length, 3);
+		assert.deepEqual(drawingIdsOfRecord(record), [D1]);
+		assert.equal(annotationsOf(record, D1).length, 3);
 	});
 	it("drops a mark on a deleted object and keeps a moved one at its board position", () => {
 		const board = scene(text("o1", 500, 400), text("o2"));
@@ -288,12 +294,18 @@ describe("notesMarksOf (Review Focus 2)", () => {
 		assert.deepEqual({ x: r.x, y: r.y }, { x: 500, y: 400 }, "the moved object's current place");
 		assert.ok(!out.some((e) => e.callId === "call_c"), "a cell mark and an arrow with a missing end are dropped");
 	});
+	it("draws marks from board snapshots only, never from a free drawing attached to a message", () => {
+		const free = [freeDrawing(D2), ...annotate("call_f", D2, [{ kind: "circle", target: { object: "o1" } }])];
+		assert.deepEqual(boardSnapshotIdsOfRecord([...record, ...free]), [D1]);
+		const out = notesMarksOf([...record, ...free], scene(text("o1"), text("o2")), new Map([...snaps, [D2, snap]]));
+		assert.ok(!out.some((e) => e.callId === "call_f"));
+	});
 	it("skips a dismissed call id", () => {
 		const out = notesMarksOf(record, { ...scene(text("o1"), text("o2")), dismissed: ["call_b"] }, snaps);
 		assert.deepEqual(out.map((e) => e.callId), ["call_a"]);
 	});
 	it("a stroke erased and redrawn under the same id is not the marked one; an unloaded snapshot draws nothing", () => {
-		const crossed = [snapshot("drw_1"), ...annotate("call_x", "drw_1", [{ kind: "cross", target: { stroke: "s7" } }])];
+		const crossed = [snapshot(D1), ...annotate("call_x", D1, [{ kind: "cross", target: { stroke: "s7" } }])];
 		assert.equal(notesMarksOf(crossed, scene(stroke("s7")), snaps).length, 1, "the same stroke keeps its mark");
 		const redrawn = { ...stroke("s7"), points: [[200, 200, 0.5], [260, 210, 0.5]] } as DrawingObject;
 		assert.deepEqual(notesMarksOf(crossed, scene(redrawn), snaps), []);
@@ -301,7 +313,7 @@ describe("notesMarksOf (Review Focus 2)", () => {
 	});
 	it("dismissing a note adds its call id to dismissed and saves", async () => {
 		const srv = fakeServer(scene(text("o1"), text("o2", 300, 0)));
-		srv.snapshots.drw_1 = snap;
+		srv.snapshots[D1] = snap;
 		const b = await mount({ messages: record });
 		assert.ok(b.q("board-ink"), "the marks are drawn");
 		await click(b.q("board-ink-dismiss-call_b")!);

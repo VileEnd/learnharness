@@ -36,6 +36,7 @@ export function StatsBar({
 	leadingSlot,
 	canvas,
 	onCanvasChange,
+	canvasPill = true,
 }: {
 	turns: TurnUsage[];
 	contextTokens?: number | null;
@@ -58,6 +59,8 @@ export function StatsBar({
 	 *  the create call; in a session the pill reads and writes the chat's own record. */
 	canvas?: boolean;
 	onCanvasChange?: (next: boolean) => void;
+	/** Show the Canvas pill at all (not on notes surfaces, whose board is always there). Default true. */
+	canvasPill?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
@@ -207,7 +210,7 @@ export function StatsBar({
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
 			<div className="flex min-w-0 items-center gap-1.5">
-				<CanvasPill chatId={chatId} value={canvas} onChange={onCanvasChange} />
+				{canvasPill && <CanvasPill chatId={chatId} value={canvas} onChange={onCanvasChange} />}
 				<ModelControl chatId={chatId} onModelChange={setSelectedModel} />
 			</div>
 		</div>

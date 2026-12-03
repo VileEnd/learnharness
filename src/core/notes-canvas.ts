@@ -1,6 +1,7 @@
 import type { ChatKind } from "./contracts/chat.ts";
 import { Type } from "typebox";
 import { sceneBoundingBox, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
+import { attachmentsOf } from "./attachments.ts";
 
 /** The one persistent board of a learner's notes space. */
 export const NOTES_BOARD_ID = "board";
@@ -12,6 +13,18 @@ export function isNotesKind(kind: ChatKind | undefined): boolean {
 /** Whether sessions of this kind feed the knowledge graph (extraction, attribution). Practice and notes do not. */
 export function writesGraph(kind: ChatKind | undefined): boolean {
 	return kind !== "practice" && kind !== "notes";
+}
+
+/** The board snapshots of a notes record (the drawings a send took of the board, `board: true` on a user
+ *  message's attachment), oldest first, deduplicated. A free drawing the learner attached is never one. */
+export function boardSnapshotIdsOfRecord(messages: readonly unknown[]): string[] {
+	const ids: string[] = [];
+	for (const m of messages) {
+		const role = (m as { role?: string } | null)?.role;
+		if (role !== "user") continue;
+		for (const ref of attachmentsOf(m)) if (ref.kind === "drawing" && ref.board === true && !ids.includes(ref.id)) ids.push(ref.id);
+	}
+	return ids;
 }
 
 const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);

@@ -1,9 +1,9 @@
 /**
- * TEACHER INK ON THE LIVE BOARD (notes): the tutor annotates SNAPSHOTS of the board (each a drawing id in the
- * record), but the learner keeps working on the live board. So every snapshot's marks are folded
- * (drawingIdsOfRecord + annotationsOf) and drawn against the LIVE board: object and stroke targets resolve to
- * where that object is now, so a moved object carries its mark, and a mark whose object or stroke is gone is
- * dropped (an arrow when either end is). Cell and range targets are dropped too: they name the snapshot's grid,
+ * TEACHER INK ON THE LIVE BOARD (notes): the tutor annotates SNAPSHOTS of the board (each a `board: true` drawing
+ * on a user message; never a free drawing he attached), but the learner keeps working on the live board. So every
+ * snapshot's marks are folded (boardSnapshotIdsOfRecord + annotationsOf) and drawn against the LIVE board: object
+ * and stroke targets resolve to where that object is now, so a moved object carries its mark, and a mark whose
+ * object or stroke is gone is dropped (an arrow when either end is). Cell and range targets are dropped too: they name the snapshot's grid,
  * which means nothing on a board that has since grown or moved. Call ids in `board.dismissed` are skipped.
  *
  * A target must still be the SAME object the tutor marked, not just the same id: ids are max+1, so a stroke the
@@ -11,7 +11,7 @@
  * on (`snapshots`, fetched by the caller): same id, same type, and for strokes and shapes the same geometry; a typed
  * block (which he may have moved) the same content. A snapshot not loaded yet contributes no marks.
  */
-import { annotationsOf, drawingIdsOfRecord, sceneBoundingBox, type AnnotationMark, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "@/src/core";
+import { annotationsOf, boardSnapshotIdsOfRecord, sceneBoundingBox, type AnnotationMark, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "@/src/core";
 
 export type BoardMarks = { callId: string; marks: AnnotationMark[]; scene: DrawingScene; box: Box };
 
@@ -45,7 +45,7 @@ export function notesMarksOf(messages: readonly unknown[], board: DrawingScene, 
 	const box = sceneBoundingBox(board) ?? FALLBACK_BOX;
 	const seen = new Set<string>();
 	const out: BoardMarks[] = [];
-	for (const drawingId of drawingIdsOfRecord(messages)) {
+	for (const drawingId of boardSnapshotIdsOfRecord(messages)) {
 		const snapshot = snapshots.get(drawingId);
 		if (!snapshot) continue;
 		for (const { callId, marks } of annotationsOf(messages, drawingId)) {

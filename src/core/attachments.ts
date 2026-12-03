@@ -18,9 +18,13 @@ export type AttachmentKind = "image" | "drawing";
 export interface AttachmentRef {
 	kind: AttachmentKind;
 	id: string;
+	/** A notes session's board snapshot (a drawing the send took of the board, not one the learner attached):
+	 *  the tutor's marks on it are drawn on the live board, and it does not count toward MAX_ATTACHMENTS. */
+	board?: true;
 }
 
-/** At most this many attachments (images and drawings together) on one message or one thinking field. */
+/** At most this many attachments (images and drawings together) on one message or one thinking field, besides
+ *  at most one board snapshot. */
 export const MAX_ATTACHMENTS = 4;
 /** The most one uploaded image may weigh (the canvas photo asset's limit: the client re-encodes far below it). */
 export const ATTACHMENT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -42,31 +46,39 @@ export const ATTACHMENT_UNAVAILABLE_NOTE = "[Image attached; description unavail
 /** Is this a well-formed attachment reference (kind and id shape)? */
 export function isAttachmentRef(v: unknown): v is AttachmentRef {
 	if (typeof v !== "object" || v === null) return false;
-	const r = v as { kind?: unknown; id?: unknown };
+	const r = v as { kind?: unknown; id?: unknown; board?: unknown };
 	if (typeof r.id !== "string") return false;
-	if (r.kind === "image") return IMAGE_ATTACHMENT_ID.test(r.id);
-	if (r.kind === "drawing") return DRAWING_ATTACHMENT_ID.test(r.id);
+	if (r.kind === "image") return r.board === undefined && IMAGE_ATTACHMENT_ID.test(r.id);
+	if (r.kind === "drawing") return (r.board === undefined || r.board === true) && DRAWING_ATTACHMENT_ID.test(r.id);
 	return false;
 }
 
+/** The normalised copy of a well-formed reference: `{kind, id}` plus `board: true` on a board snapshot. */
+export function normaliseAttachmentRef(r: AttachmentRef): AttachmentRef {
+	return r.board === true ? { kind: r.kind, id: r.id, board: true } : { kind: r.kind, id: r.id };
+}
+
 /** Parse a list of attachment references off untrusted input: an array of at most MAX_ATTACHMENTS well-formed,
- *  distinct references, normalised to `{kind, id}` (anything else on an entry is dropped). Throws a readable
- *  message on anything else; the caller turns it into its own 400. */
+ *  distinct references plus at most one board snapshot (which does not count), normalised to `{kind, id}` and
+ *  `board` (anything else on an entry is dropped). Throws a readable message on anything else; the caller turns
+ *  it into its own 400. */
 export function parseAttachmentRefs(v: unknown, where = "attachments"): AttachmentRef[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list`);
-	if (v.length > MAX_ATTACHMENTS) throw new Error(`${where}: at most ${MAX_ATTACHMENTS} attachments per message`);
+	if (v.length > MAX_ATTACHMENTS + 1) throw new Error(`${where}: at most ${MAX_ATTACHMENTS} attachments per message`);
 	const out: AttachmentRef[] = [];
 	for (const item of v) {
 		if (!isAttachmentRef(item)) throw new Error(`${where} holds an invalid attachment reference`);
 		if (out.some((r) => r.kind === item.kind && r.id === item.id)) throw new Error(`${where} names the same attachment twice`);
-		out.push({ kind: item.kind, id: item.id });
+		out.push(normaliseAttachmentRef(item));
 	}
+	if (out.filter((r) => r.board).length > 1) throw new Error(`${where} holds more than one board snapshot`);
+	if (out.filter((r) => !r.board).length > MAX_ATTACHMENTS) throw new Error(`${where}: at most ${MAX_ATTACHMENTS} attachments per message`);
 	return out;
 }
 
 /** The well-formed references of one stored list (a record field); never throws, drops anything malformed. */
 export function readAttachmentRefs(v: unknown): AttachmentRef[] {
-	return Array.isArray(v) ? v.filter(isAttachmentRef).map((r) => ({ kind: r.kind, id: r.id })) : [];
+	return Array.isArray(v) ? v.filter(isAttachmentRef).map(normaliseAttachmentRef) : [];
 }
 
 /** Every attachment one record message carries, in display order: a user message's, an answer's thinking then

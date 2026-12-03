@@ -233,6 +233,7 @@ export function DraftShell({
 									turns={[]}
 									canvas={canvas}
 									onCanvasChange={onCanvasChange}
+									canvasPill={mode !== "notes"}
 								/>
 							</div>
 						</div>

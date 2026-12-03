@@ -14,6 +14,7 @@ import {
 	attachmentsOf,
 	checkImageDimensions,
 	parseAttachmentRefs,
+	readAttachmentRefs,
 	sniffImageType,
 	type AttachmentRef,
 } from "../src/core/attachments.ts";
@@ -50,6 +51,17 @@ describe("attachment references and bytes", () => {
 		assert.throws(() => parseAttachmentRefs([{ kind: "video", id: img(1).id }]), /invalid/);
 		assert.throws(() => parseAttachmentRefs([img(1), img(1)]), /twice/);
 		assert.equal(MAX_ATTACHMENTS, 4);
+	});
+
+	it("a board snapshot keeps its mark and does not count toward the four (one per list)", () => {
+		const board: AttachmentRef = { ...DRAWING, board: true };
+		assert.deepEqual(parseAttachmentRefs([img(1), img(2), img(3), img(4), board]), [img(1), img(2), img(3), img(4), board]);
+		assert.deepEqual(readAttachmentRefs([board, { ...img(1), board: true }]), [board], "only a drawing is a board snapshot");
+		assert.deepEqual(attachmentsOf(newUserMessage("look", [board])), [board]);
+		assert.throws(() => parseAttachmentRefs([board, { kind: "drawing", id: "drw_000000000000", board: true }]), /one board/);
+		assert.throws(() => parseAttachmentRefs([{ ...img(1), board: true }]), /invalid/);
+		assert.throws(() => parseAttachmentRefs([{ ...DRAWING, board: "yes" }]), /invalid/);
+		assert.throws(() => parseAttachmentRefs([img(1), img(2), img(3), img(4), img(5), board]), /at most 4/);
 	});
 
 	it("the type comes from the bytes and the size from the header", () => {

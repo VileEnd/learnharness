@@ -43,7 +43,7 @@ import { isTopModal, useModal } from "@/components/ui/use-modal";
 import type { Viewport } from "@/components/pan-zoom";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
-import { drawingIdsOfRecord, hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
+import { boardSnapshotIdsOfRecord, hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
 import { CanvasEngine, type CanvasTool } from "./canvas-engine";
 import { fitImageSize, PALETTE_NAMES, revealView, screenColor } from "./geometry";
 import { CanvasObjectsLayer, uploadAsset } from "./canvas-objects";
@@ -109,8 +109,10 @@ export interface CanvasWorkspaceProps {
 	onCheck?: (selectedId: string | null) => void;
 	/** Board: bumped when the server board changed (the AI wrote); the board GETs and merges it. */
 	boardRefreshKey?: number;
-	/** Hands the host a getter for the current (committed) scene, once on mount. */
-	onSceneRef?: (get: () => DrawingScene) => void;
+	/** Hands the host, once on mount, a getter for the current (committed) scene and `snapshot()`: the board as
+	 *  the engine holds it now, exported and POSTed to /drawings exactly as Submit does; resolves to the drawing id
+	 *  (undefined for an empty scene) and throws when the upload fails. */
+	onSceneRef?: (get: () => DrawingScene, snapshot: () => Promise<string | undefined>) => void;
 }
 
 /** Pure: may Submit fire? Something to send, and the required thinking present. */
@@ -381,8 +383,10 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		window.addEventListener("pagehide", onHide);
 		return () => window.removeEventListener("pagehide", onHide);
 	}, [board, chatId, callId]);
+	// uploadSnapshot is declared below (it reads the engine); the host's handle reads it through this ref.
+	const uploadSnapshotRef = useRef<() => Promise<string | undefined>>(async () => undefined);
 	useEffect(() => {
-		onSceneRef?.(() => sceneRef.current);
+		onSceneRef?.(() => engineRef.current?.getScene() ?? sceneRef.current, () => uploadSnapshotRef.current());
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- handed over once per workspace instance
 	}, []);
 
@@ -519,6 +523,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `The drawing upload failed (${res.status}).`);
 		return ((await res.json()) as { drawingId: string }).drawingId;
 	};
+	uploadSnapshotRef.current = uploadSnapshot;
 	const submit = async () => {
 		if (!canSubmit) return;
 		setBusy(true);
@@ -588,7 +593,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		onCheck?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
 	};
 	// The marked snapshots' scenes: a mark counts only while its target is still the object the tutor saw.
-	const snapshotIds = useMemo(() => (board ? drawingIdsOfRecord(messages) : []), [board, messages]);
+	const snapshotIds = useMemo(() => (board ? boardSnapshotIdsOfRecord(messages) : []), [board, messages]);
 	const snapshots = useDrawingScenes(chatId, snapshotIds);
 	const boardMarks = useMemo<BoardMarks[]>(() => (board ? notesMarksOf(messages, scene, snapshots) : []), [board, messages, scene, snapshots]);
 	const dismissMarks = (markCallId: string) => {
