@@ -4,6 +4,7 @@
  * never run here: nothing in this file touches the network.
  */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 import {
 	bundledName,
@@ -14,6 +15,8 @@ import {
 	type RigNode,
 	type RunMetrics,
 } from "../scripts/extraction-rig/metrics.ts";
+
+import { relayFetch } from "../scripts/extraction-rig/relay-fetch.ts";
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -95,5 +98,39 @@ describe("extraction rig: summary and report", () => {
 		assert.match(md, /\| linkRate \|/);
 		assert.match(md, /A: 1 of 2/);
 		assert.match(md, /skipped 3 runs/);
+	});
+});
+
+describe("extraction rig: the key relay", () => {
+	const { checkRelayRequest } = createRequire(import.meta.url)("../scripts/extraction-rig/relay.cjs") as {
+		checkRelayRequest: (req: { method: string; url: string }) => string | null;
+	};
+
+	it("forwards only POST to the Anthropic Messages endpoint", () => {
+		assert.equal(checkRelayRequest({ method: "POST", url: "https://api.anthropic.com/v1/messages" }), null);
+		assert.equal(checkRelayRequest({ method: "POST", url: "https://api.anthropic.com/v1/messages?beta=true" }), null);
+		assert.notEqual(checkRelayRequest({ method: "GET", url: "https://api.anthropic.com/v1/messages" }), null);
+		assert.notEqual(checkRelayRequest({ method: "POST", url: "https://openrouter.ai/api/v1/chat/completions" }), null);
+		assert.notEqual(checkRelayRequest({ method: "POST", url: "https://api.anthropic.com/v1/files" }), null);
+	});
+
+	it("hands a non-200 answer back as that status and never sends a key", async () => {
+		const sent: string[] = [];
+		const fetchViaRelay = relayFetch(async (envelope) => {
+			sent.push(envelope);
+			return JSON.stringify({ status: 429, headers: { "retry-after": "1" }, body: "slow down" });
+		});
+		const res = await fetchViaRelay("https://api.anthropic.com/v1/messages", {
+			method: "POST",
+			headers: { "x-api-key": "placeholder", authorization: "Bearer x", "content-type": "application/json" },
+			body: "{}",
+		});
+		assert.equal(res.status, 429);
+		assert.equal(await res.text(), "slow down");
+		assert.equal(res.headers.get("retry-after"), "1");
+		const headers = (JSON.parse(sent[0]!) as { headers: Record<string, string> }).headers;
+		assert.equal(headers["x-api-key"], undefined);
+		assert.equal(headers.authorization, undefined);
+		await assert.rejects(fetchViaRelay("https://openrouter.ai/api/v1/embeddings", { method: "POST", body: "{}" }), /rig: refused/);
 	});
 });
