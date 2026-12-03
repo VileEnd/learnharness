@@ -118,6 +118,10 @@ export const documentStore: DocumentStore = {
 		fs.mkdirSync(dir, { recursive: true });
 		writeAtomicBytes(path.join(dir, `original.${ext}`), bytes);
 	},
+	removeOriginal(id) {
+		if (!ID.test(id)) throw new Error(`invalid document id ${id}`);
+		fs.rmSync(path.join(dirOf(id), "original.pdf"), { force: true });
+	},
 	remove(id) {
 		if (!ID.test(id) || !fs.existsSync(dirOf(id))) return false;
 		fs.rmSync(dirOf(id), { recursive: true, force: true });

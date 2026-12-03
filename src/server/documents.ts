@@ -631,6 +631,8 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		const described = await describeText(markdown, file.name);
 		const description = { ...described, topics: await canonicalizeTopics(normalizeTopics(described.topics)) };
 		const meta = buildMeta({ id, markdown, description, filename: file.name, origin: "markdown", sourceId: attachTo, fp });
+		// A replaced scan's original no longer matches the text: it goes first, so it never outlives the text it belonged to.
+		if (prior) store.removeOriginal(id);
 		store.save(meta, markdown);
 		const completion = settle(() => (attachTo ? adopt(meta) : extractStored(meta, file.name, markdown, prior)), meta.title);
 		return { index, name: file.name, outcome: "started", docId: meta.id, title: meta.title, completion };

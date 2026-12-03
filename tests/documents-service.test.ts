@@ -194,6 +194,17 @@ describe("pdf", () => {
 		assert.deepEqual(new Uint8Array(stored), file.bytes);
 	});
 
+	it("a text Replace of a scanned document drops its original, which no longer matches the text", async () => {
+		const side = sidecar(ocrMarkdown("Kept original", prose(100)));
+		const { service } = harness({ ocr: side.ocr });
+		const [t] = await service.importFiles([pdf("keep.pdf", "orig2")]);
+		await t!.completion!;
+		const [r] = await service.importFiles([md("keep.md", `# Kept original\n${prose(100)}\nmore`)], ["replace"]);
+		assert.equal(r!.docId, t!.docId);
+		await r!.completion!;
+		assert.equal(fs.existsSync(path.join(TMP_DATA, "documents", t!.docId!, "original.pdf")), false);
+	});
+
 	it("a text import writes no original", async () => {
 		const { service } = harness();
 		const [t] = await service.importFiles([md("plain.md", `# Plain\n\n${prose(120)}`)]);
