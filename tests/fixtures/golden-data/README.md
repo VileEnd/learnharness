@@ -66,6 +66,15 @@ core tool surface must appear in real data here.
   `drafts/free-drawing.json` emptied on attach), a text-only follow-up, and a `probe`
   answered with an image in "Your thinking" (`details.attachments`). One more image file is
   an upload the learner removed before sending (no record names it). Stamped (`version: 1`).
+- `chats/chat_mx6unp3q_cb7c9fbc.json` + `drawings/chat_mx6unp3q_cb7c9fbc/` — a notes session
+  (production server on a scratch data dir, 2026-12-03, driven in headless Chromium; every model
+  slot on a loopback stub OpenAI-compatible endpoint connected as the custom provider, so the
+  replies and the snapshot description are canned while every record, file and id was written by
+  the app): the chat created as `kind: "notes"` (stamped `version: 2`, Ruling R11), two pen
+  strokes on the board, a send that carried the board snapshot (`board: true` on the user
+  message's drawing, with its `.transcript.json`), a turn with `canvas_write` (one markdown block
+  beside `s1`, `by: "ai"` on `drafts/board.json`) and `annotate` on the snapshot, the reply, then
+  the note dismissed with its button (`dismissed` on the board draft).
 - `graph/` — the real ledgers: nodes (282 lines), chains (160), sessions (8),
   coverage (93), sources (4), render-settings, positions.
 - `jobs/` — five legacy records covering kind × status: research done +

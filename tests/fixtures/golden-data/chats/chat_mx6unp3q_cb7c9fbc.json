@@ -1,0 +1,214 @@
+{
+	"id": "chat_mx6unp3q_cb7c9fbc",
+	"title": "Integrals",
+	"createdAt": "2026-12-03T01:01:58.358Z",
+	"updatedAt": "2026-12-03T01:02:23.851Z",
+	"messages": [
+		{
+			"id": "msg_mx6uo8o1_11ba52b1",
+			"role": "user",
+			"content": "Is this the right shape for x squared?",
+			"attachments": [
+				{
+					"kind": "drawing",
+					"id": "drw_089a9eb211da",
+					"board": true
+				}
+			],
+			"timestamp": 1796259743713
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "toolCall",
+					"id": "call_stubwrite01",
+					"name": "canvas_write",
+					"arguments": {
+						"blocks": [
+							{
+								"type": "markdown",
+								"source": "## Power rule\n\n$$\\int x^n\\,dx = \\frac{x^{n+1}}{n+1} + C$$\n\nKeep the constant of integration.",
+								"near": {
+									"stroke": "s1"
+								},
+								"side": "right"
+							}
+						]
+					}
+				},
+				{
+					"type": "toolCall",
+					"id": "call_stubmark01",
+					"name": "annotate",
+					"arguments": {
+						"drawingId": "drw_089a9eb211da",
+						"marks": [
+							{
+								"kind": "circle",
+								"target": {
+									"stroke": "s1"
+								}
+							},
+							{
+								"kind": "note",
+								"target": {
+									"stroke": "s2"
+								},
+								"label": "check the slope here"
+							}
+						]
+					}
+				}
+			],
+			"api": "openai-completions",
+			"provider": "custom",
+			"model": "stub",
+			"usage": {
+				"input": 100,
+				"output": 20,
+				"cacheRead": 0,
+				"cacheWrite": 0,
+				"reasoning": 0,
+				"totalTokens": 120,
+				"cost": {
+					"input": 0,
+					"output": 0,
+					"cacheRead": 0,
+					"cacheWrite": 0,
+					"total": 0,
+					"totalFromProvider": false
+				}
+			},
+			"stopReason": "toolUse",
+			"timestamp": 1796259743827,
+			"responseId": "stub",
+			"rawStopReason": "tool_calls",
+			"durationMs": 8,
+			"thinkingLevel": "off",
+			"id": "msg_mx6uo8rv_9d07700f"
+		},
+		{
+			"role": "toolResult",
+			"toolCallId": "call_stubwrite01",
+			"toolName": "canvas_write",
+			"content": [
+				{
+					"type": "text",
+					"text": "Wrote 1 block: ai_bwrite01_0."
+				}
+			],
+			"details": {
+				"ids": [
+					"ai_bwrite01_0"
+				]
+			},
+			"isError": false,
+			"durationMs": 2,
+			"timestamp": 1796259743842,
+			"id": "msg_mx6uo8rv_2d700a4f"
+		},
+		{
+			"role": "toolResult",
+			"toolCallId": "call_stubmark01",
+			"toolName": "annotate",
+			"content": [
+				{
+					"type": "text",
+					"text": "Annotated 2 marks."
+				}
+			],
+			"details": "Annotated 2 marks.",
+			"isError": false,
+			"durationMs": 0,
+			"timestamp": 1796259743843,
+			"id": "msg_mx6uo8rv_e8e88414"
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "text",
+					"text": "I added the power rule beside your note and circled it; the note on your curve asks you to check the slope."
+				}
+			],
+			"api": "openai-completions",
+			"provider": "custom",
+			"model": "stub",
+			"usage": {
+				"input": 100,
+				"output": 20,
+				"cacheRead": 0,
+				"cacheWrite": 0,
+				"reasoning": 0,
+				"totalTokens": 120,
+				"cost": {
+					"input": 0,
+					"output": 0,
+					"cacheRead": 0,
+					"cacheWrite": 0,
+					"total": 0,
+					"totalFromProvider": false
+				}
+			},
+			"stopReason": "stop",
+			"timestamp": 1796259743844,
+			"responseId": "stub",
+			"rawStopReason": "stop",
+			"durationMs": 6,
+			"thinkingLevel": "off",
+			"id": "msg_mx6uo8rv_bec89c3f"
+		}
+	],
+	"kind": "notes",
+	"version": 2,
+	"settings": {
+		"model": {
+			"provider": "custom",
+			"id": "stub"
+		},
+		"thinkingLevel": "off"
+	},
+	"turns": [
+		{
+			"id": "bced3f09-e2b2-45ee-8a7b-a795c528352b",
+			"messageId": "msg_mx6uo8rv_9d07700f",
+			"at": "2026-12-03T01:02:23.853Z",
+			"model": "custom:stub",
+			"steps": [
+				{
+					"inputTokens": 100,
+					"outputTokens": 20,
+					"cacheReadTokens": 0,
+					"cacheWriteTokens": 0,
+					"cacheWrite1hTokens": 0,
+					"reasoningTokens": 0
+				}
+			]
+		},
+		{
+			"id": "cf1019a8-8745-41d5-a2dc-ee8603701a71",
+			"messageId": "msg_mx6uo8rv_9d07700f",
+			"at": "2026-12-03T01:02:23.854Z",
+			"model": "custom:stub",
+			"steps": [
+				{
+					"inputTokens": 100,
+					"outputTokens": 20,
+					"cacheReadTokens": 0,
+					"cacheWriteTokens": 0,
+					"cacheWrite1hTokens": 0,
+					"reasoningTokens": 0
+				},
+				{
+					"inputTokens": 100,
+					"outputTokens": 20,
+					"cacheReadTokens": 0,
+					"cacheWriteTokens": 0,
+					"cacheWrite1hTokens": 0,
+					"reasoningTokens": 0
+				}
+			]
+		}
+	]
+}
