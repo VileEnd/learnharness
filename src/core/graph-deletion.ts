@@ -206,8 +206,8 @@ export function deleteChatTraces(
 	const deadNodes = new Set([...new Set(nodeLines.map((line) => line.id))].filter((id) => !live.has(id)));
 	//    With reassignChainsTo (a retired source's replacement), an assertion
 	//    this deletion would empty is instead kept, its points moved to the
-	//    replacement, when every member is live — unless a line with the same
-	//    chain key already carries the replacement's provenance (no duplicate).
+	//    replacement, when every member is live — unless any kept line with the same
+	//    chain key survives (no duplicate, no false provenance on shared chains).
 	const outChains: GraphChain[] = [];
 	const reassign: GraphChain[] = [];
 	const replacement = opts.reassignChainsTo;
@@ -224,12 +224,11 @@ export function deleteChatTraces(
 		outChains.push(points.length === line.provenance.length ? line : { ...line, provenance: points });
 	}
 	if (replacement !== undefined) {
-		const carried = new Set(
-			outChains
-				.filter((line) => line.provenance.some((pt) => pt.chatId === replacement))
-				.map((line) => chainKey(line.premises, line.conclusion)),
-		);
+		const carried = new Set(outChains.map((line) => chainKey(line.premises, line.conclusion)));
+		const known = knownNodeIdsOf(nodeLines);
+		const survivingNode = (id: string): boolean => known.has(id) && live.has(id);
 		for (const line of reassign) {
+			if (!survivingNode(line.conclusion) || !line.premises.every(survivingNode)) continue;
 			const key = chainKey(line.premises, line.conclusion);
 			if (carried.has(key)) continue;
 			carried.add(key);
@@ -255,13 +254,8 @@ export function deleteChatTraces(
 	//    implication node carries the chain's arg_ id — stale resting spots
 	//    would pin nothing; pruning keeps the ledger honest and the
 	//    revision moving for exactly the right reason).
-	//    (A reassigned line is a new object under the same id: it is not dead.)
-	const reassignedIds = new Set(outChains.filter((line) => !chainLines.includes(line)).map((line) => line.id));
-	const deadChainIds = new Set(
-		chainLines
-			.filter((line) => !outChains.includes(line) && !reassignedIds.has(line.id))
-			.map((line) => line.id),
-	);
+	const keptChainIds = new Set(outChains.map((line) => line.id));
+	const deadChainIds = new Set(chainLines.filter((line) => !keptChainIds.has(line.id)).map((line) => line.id));
 	const positions = graphStore.readPositions();
 	const knownNodeIds = new Set(nodeLines.map((line) => line.id));
 	const prunedPositions = Object.fromEntries(

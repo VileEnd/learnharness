@@ -381,17 +381,24 @@ describe("retireSource keeps connections", () => {
 			createdAt: AT,
 			provenance: chats.map((chatId) => ({ chatId, messageId: "m1" })),
 		});
+		graph.appendNode(node("a", "chatA"));
 		graph.appendChain(chain("arg_1", ["a"], "b", "old"));
 		graph.appendChain(chain("arg_2", ["dead"], "a", "old"));
-		graph.appendChain(chain("arg_3", ["b"], "a", "new", "old"));
+		graph.appendChain(chain("arg_3", ["b"], "a", "old"));
+		graph.appendChain(chain("arg_3", ["b"], "a", "new"));
+		graph.appendChain(chain("arg_4", ["b"], "b2", "old"));
+		graph.appendChain(chain("arg_4", ["b"], "b2", "chatA"));
+		graph.appendNode(node("b2", "old"));
+		graph.appendNode(node("b2", "other"));
 
 		retireSource(graph, "old", "new");
 
 		const chains = graph.readChains();
-		const kept = chains.find((c) => c.id === "arg_1");
-		assert.deepEqual(kept?.provenance, [{ chatId: "new", messageId: "m1" }]);
-		assert.equal(chains.some((c) => c.id === "arg_2"), false);
-		assert.equal(chains.filter((c) => c.premises[0] === "b" && c.conclusion === "a").length, 1);
+		const points = (id: string) => chains.filter((c) => c.id === id).flatMap((c) => c.provenance.map((p) => p.chatId));
+		assert.deepEqual(points("arg_1"), ["new"], "old-only chain is re-attributed");
+		assert.deepEqual(points("arg_2"), [], "a chain through a dead concept is gone");
+		assert.deepEqual(points("arg_3"), ["new"], "one line only, no duplicate");
+		assert.deepEqual(points("arg_4"), ["chatA"], "a shared chain gains no new provenance");
 	});
 });
 
