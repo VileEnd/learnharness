@@ -120,7 +120,7 @@ const started = (ticket: ReturnType<ReturnType<typeof harness>["service"]["rebui
 describe("importing a .nw file", () => {
 	const file = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) });
 
-	it("is stored converted, with real sections, and needs no rebuild", async () => {
+	it("is stored converted, with real sections, and is offered a re-extraction from its text", async () => {
 		const { service, extracted } = harness();
 		const [ticket] = await service.importFiles([file("book.nw", nw())]);
 		await ticket!.completion;
@@ -130,7 +130,7 @@ describe("importing a .nw file", () => {
 		assert.deepEqual(found.meta.sections.map((s) => s.headingPath), [["Memory"]]);
 		assert.equal(extracted.length, 1);
 		assert.equal(extracted[0]!.id, ticket!.docId);
-		assert.equal(found.rebuild, undefined);
+		assert.deepEqual(found.rebuild, { chunks: 1, kind: "text" });
 	});
 
 	it("a second upload of the same file is a duplicate", async () => {
@@ -225,14 +225,11 @@ describe("rebuilding", () => {
 		assert.equal(events.rebuilt, 1);
 	});
 
-	it("once done it is not offered again", async () => {
+	it("once converted it is offered a re-extraction from its text", async () => {
 		seedOldImport();
 		const { service } = harness();
 		await started(service.rebuild(OLD_ID)).completion;
-		assert.equal(service.get(OLD_ID)!.rebuild, undefined);
-		const again = service.rebuild(OLD_ID);
-		assert.ok(!again.ok);
-		assert.equal(again.code, "not_rebuildable");
+		assert.deepEqual(service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "text" });
 	});
 
 	it("a failed run gives up nothing, and a retry continues under the same source", async () => {
@@ -248,7 +245,7 @@ describe("rebuilding", () => {
 		assert.equal(failing.events.rebuilt, 0);
 		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
 		assert.ok(documentStore.readMarkdown(OLD_ID)!.startsWith("# Memory"), "the converted text stays");
-		assert.deepEqual(failing.service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "noweb" }, "it can be retried");
+		assert.deepEqual(failing.service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "text" }, "it can be retried, from the text converted already");
 
 		const retry = harness();
 		await started(retry.service.rebuild(OLD_ID)).completion;
@@ -438,25 +435,25 @@ describe("POST /api/documents/[id]/rebuild", () => {
 		extraction.importNotes = original;
 	});
 
-	it("answers 404 for an unknown document and 409 for one it cannot rebuild", async () => {
+	it("answers 404 for an unknown document and 409 while it is being rebuilt", async () => {
 		assert.equal((await post("doc_ffffffffffff")).status, 404);
-		// A .nw document already converted has nothing left to rebuild.
 		seedOldImport();
-		extraction.importNotes = async (input) => {
-			stores.graphStore.appendNode(node("route_done", input.id!));
-			return { nodes: 1, chains: 0 };
-		};
+		let finish!: (stats: EmissionStats) => void;
+		extraction.importNotes = (input) =>
+			new Promise<EmissionStats>((resolve) => {
+				stores.graphStore.appendNode(node("route_done", input.id!));
+				finish = resolve;
+			});
 		assert.equal((await post(OLD_ID)).status, 202);
-		// Ask again until the first run has finished (busy no longer): then it is "nothing to rebuild".
-		let again = await post(OLD_ID);
-		let body = (await again.json()) as { code?: string };
-		for (let i = 0; i < 200 && body.code === "busy"; i++) {
-			await new Promise((resolve) => setTimeout(resolve, 5));
-			again = await post(OLD_ID);
-			body = (await again.json()) as { code?: string };
-		}
+		const again = await post(OLD_ID);
 		assert.equal(again.status, 409);
-		assert.equal(body.code, "not_rebuildable");
+		assert.equal(((await again.json()) as { code?: string }).code, "busy");
+		for (let i = 0; i < 100 && !finish; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+		finish({ nodes: 1, chains: 0 });
+		for (let i = 0; i < 100 && documentStore.getMeta(OLD_ID)!.sourceId === OLD_SOURCE; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		assert.notEqual(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
 	});
 
 	it("answers 202 at once; the work carries on and finishes in the background", async () => {

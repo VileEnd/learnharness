@@ -175,7 +175,7 @@ const BUSY = "This document is being extracted right now. Try again when that ha
 /** POST /api/documents/[id]/rebuild's answer. */
 export type RebuildTicket =
 	| { ok: true; docId: string; completion: Promise<ImportCompletion> }
-	| { ok: false; code: "not_found" | "not_rebuildable" | "busy"; error: string };
+	| { ok: false; code: "not_found" | "busy"; error: string };
 
 // ─── the scan registry (the activity dock's "Scanning" rows) ────────────────
 
@@ -791,16 +791,17 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 
 	// ── rebuild ───────────────────────────────────────────────────────────────
 
-	/** What a re-extraction needs. A .nw document first has its text converted
-	 *  (an old import holds the raw source) and gets a source named after that
-	 *  text; once it sits on that source there is nothing to do (null). Derived,
-	 *  never tracked. Any other document is always offered one: its stored text
-	 *  is extracted again under a fresh source. */
-	function rebuildPlan(meta: DocumentMeta, markdown: string): { markdown: string; sourceId: string; kind: "noweb" | "text" } | null {
-		if (!meta.filenames.some(isNowebFile)) return { markdown, sourceId: nextSourceId(meta.contentHash, meta.sourceId), kind: "text" };
-		const converted = isRawNoweb(markdown) ? nowebToMarkdown(markdown) : markdown;
-		const sourceId = documentIdFor({ contentHash: contentHash(converted) });
-		return meta.sourceId === sourceId ? null : { markdown: converted, sourceId, kind: "noweb" };
+	/** What a re-extraction needs; every stored document has one. An old .nw
+	 *  import still holding the raw source has its text converted first and gets
+	 *  a source named after that text. Any other document, a converted .nw one
+	 *  included, has its stored text extracted again under a fresh source.
+	 *  Derived from the stored text, never tracked. */
+	function rebuildPlan(meta: DocumentMeta, markdown: string): { markdown: string; sourceId: string; kind: "noweb" | "text" } {
+		if (meta.filenames.some(isNowebFile) && isRawNoweb(markdown)) {
+			const converted = nowebToMarkdown(markdown);
+			return { markdown: converted, sourceId: nextSourceId(contentHash(converted), meta.sourceId), kind: "noweb" };
+		}
+		return { markdown, sourceId: nextSourceId(meta.contentHash, meta.sourceId), kind: "text" };
 	}
 
 	/** REBUILD (re-extract) a document from its stored text. A .nw document has its text converted at once, so search and the
@@ -816,7 +817,6 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		const markdown = store.readMarkdown(id);
 		if (!meta || markdown === null) return { ok: false, code: "not_found", error: "No such document" };
 		const plan = rebuildPlan(meta, markdown);
-		if (!plan) return { ok: false, code: "not_rebuildable", error: "This document has nothing to rebuild." };
 		const key = registryKey(id);
 		if (busyWith(meta, plan.sourceId)) return { ok: false, code: "busy", error: BUSY };
 		rebuilding.add(key);
@@ -829,10 +829,9 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 	}
 
 	/** What the reader offers: the rebuild's size in extraction chunks, each one
-	 *  an extract and an audit (null = nothing to rebuild). */
-	function rebuildOffer(meta: DocumentMeta, markdown: string): { chunks: number; kind: "noweb" | "text" } | null {
+	 *  an extract and an audit. */
+	function rebuildOffer(meta: DocumentMeta, markdown: string): { chunks: number; kind: "noweb" | "text" } {
 		const plan = rebuildPlan(meta, markdown);
-		if (!plan) return null;
 		const { sections } = fingerprint(plan.markdown);
 		return { chunks: chunkDocument(plan.markdown, sections, deps.chunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens).length, kind: plan.kind };
 	}
@@ -883,14 +882,14 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		remove,
 		rename,
 		list: (): DocumentSummary[] => store.listMetas().map(asSummary),
-		get: (id: string): { meta: DocumentSummary; markdown: string; rebuild?: { chunks: number; kind: "noweb" | "text" }; removal: { concepts: number; shared: number } } | null => {
+		get: (id: string): { meta: DocumentSummary; markdown: string; rebuild: { chunks: number; kind: "noweb" | "text" }; removal: { concepts: number; shared: number } } | null => {
 			const meta = store.getMeta(id);
 			const markdown = store.readMarkdown(id);
 			if (!meta || markdown === null) return null;
-			const offer = rebuildOffer(meta, markdown);
+			const rebuild = rebuildOffer(meta, markdown);
 			// What deleting it would take: concepts only it supports, and those shared that stay.
 			const removal = deps.graph ? sourceRemovalImpact(deps.graph, meta.sourceId) : { concepts: 0, shared: 0 };
-			return { meta: asSummary(meta), markdown, ...(offer ? { rebuild: offer } : {}), removal };
+			return { meta: asSummary(meta), markdown, rebuild, removal };
 		},
 		/** The sidecar's scan estimate for the PDFs among `files`; null when there are none. */
 		estimate: (files: IncomingFile[]) => {
