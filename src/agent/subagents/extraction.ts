@@ -532,6 +532,16 @@ export const DOCUMENT_PREAMBLE =
 	"in reading order — and report what it teaches as findings for the learner's global knowledge graph, " +
 	"building on everything already extracted from this source.";
 
+/** Exercises and course logistics are not knowledge (documents and notes only). */
+export const EXERCISE_RULE =
+	"EXERCISES AND COURSE ORGANISATION ARE NOT KNOWLEDGE. A task, its given data (a particular grammar, program, " +
+	"automaton, table or graph), a worked or expected solution, and the result of applying a method to one instance are " +
+	"never findings - and never solve a task yourself, not even to check it. What an exercise contributes is the general " +
+	"ideas a correct solution rests on: the definitions, methods and results it requires, each stated in general form as " +
+	"a reference would state it. Submit those; they are matched to the learner's existing concepts, which is how the " +
+	"exercise gets linked to what it practises. Course organisation - dates, deadlines, points, grading and bonus rules, " +
+	"contacts, how the course runs - is not knowledge either: drop it.";
+
 export const DOCUMENT_FIELDS_RULE =
 	"For each new proposition, copy the id of the section it comes from into section (the ids under SECTIONS IN " +
 	"THIS STRETCH), and name the topics it belongs to in topics (from THE DOCUMENT'S TOPICS whenever one fits).";
@@ -544,8 +554,8 @@ export const SESSION_TOPICS_RULE =
 	"in the session's language - and spell the same subject the same way every time.";
 
 export const EXTRACTOR_INSTRUCTIONS = `${SESSION_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${SESSION_MESSAGE_ID_RULE}\n\n${SESSION_TOPICS_RULE}`;
-export const NOTES_EXTRACTOR_INSTRUCTIONS = `${NOTES_PREAMBLE}\n\n${EXTRACTION_CORE}`;
-export const DOCUMENT_EXTRACTOR_INSTRUCTIONS = `${DOCUMENT_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${DOCUMENT_FIELDS_RULE}`;
+export const NOTES_EXTRACTOR_INSTRUCTIONS = `${NOTES_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${EXERCISE_RULE}`;
+export const DOCUMENT_EXTRACTOR_INSTRUCTIONS = `${DOCUMENT_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${EXERCISE_RULE}\n\n${DOCUMENT_FIELDS_RULE}`;
 
 // ── the same-source digest (owner, 2026-09-30 evening; bounded 2026-11-12) ──
 // sourceDigest (today's full digest) and its token-bounded tiers live in

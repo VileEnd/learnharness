@@ -60,6 +60,8 @@ import {
 	NOTES_PREAMBLE,
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
+	DOCUMENT_EXTRACTOR_INSTRUCTIONS,
+	EXERCISE_RULE,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
@@ -3005,6 +3007,16 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources().length, 1);
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
 		assert.equal(ledgers.readNodes().length, 2);
+	});
+});
+
+describe("exercise rule", () => {
+	it("document and notes prompts carry the exercise rule; the session prompt does not", () => {
+		assert.ok(DOCUMENT_EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
+		assert.ok(NOTES_EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
+		assert.ok(!EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
+		assert.match(EXERCISE_RULE, /never solve/i);
+		assert.ok(!EXERCISE_RULE.includes("topics"));
 	});
 });
 
