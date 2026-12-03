@@ -1,7 +1,7 @@
 /**
  * Section-aware chunking (PR H): whole sections fill chunks greedily, an
- * oversize section splits by paragraph, a chunk never spans two top-level
- * headings, and the header names the document, section path, pages and
+ * oversize section splits by paragraph, small sections pack across
+ * top-level headings, and the header names the document, section path, pages and
  * topics - never a filename - over text with the page markers stripped.
  */
 
@@ -31,11 +31,10 @@ const DOC = [
 describe("chunkDocument", () => {
 	const sections = parseSections(DOC);
 
-	it("packs whole sections greedily but never across a top-level heading", () => {
+	it("packs whole sections greedily across top-level headings", () => {
 		const chunks = chunkDocument(DOC, sections, 10_000);
-		assert.equal(chunks.length, 2, "one chunk per top-level heading even though everything fits");
-		assert.deepEqual(chunks[0]!.sections.map((s) => s.id), ["s1", "s2", "s3"]);
-		assert.deepEqual(chunks[1]!.sections.map((s) => s.id), ["s4"]);
+		assert.equal(chunks.length, 1, "everything fits, so one chunk even across top-level headings");
+		assert.deepEqual(chunks[0]!.sections.map((s) => s.id), ["s1", "s2", "s3", "s4"]);
 	});
 
 	it("starts a new chunk when the next whole section would exceed the budget", () => {
@@ -66,7 +65,7 @@ describe("chunkDocument", () => {
 	});
 
 	it("the header carries title, section path, pages, topics and citable ids - not a filename", () => {
-		const chunks = chunkDocument(DOC, sections, 10_000);
+		const chunks = chunkDocument(DOC, sections.slice(0, 3), 10_000); // the first chapter as one chunk
 		const view = documentChunkView({ title: "Betriebssysteme Skript", topics: ["Kontextwechsel", "Semaphoren"] }, chunks[0]!, { i: 1, n: 2 });
 		const [head, topics, ids] = view.split("\n");
 		assert.match(head!, /^DOCUMENT: Betriebssysteme Skript — § Betriebssysteme … Betriebssysteme › 2 Kontextwechsel › 2\.1 Register \(pp\. 1–4\) \[stretch 1\/2\]$/);
