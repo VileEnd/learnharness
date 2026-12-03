@@ -180,6 +180,32 @@ All deterministic, no LLM, no network (engines are injected — pi-ai's faux pro
 4. **Render tests** — transcript, cards, docks, composer, sidebar, coverage via React server-side rendering.
 5. **Golden fixtures** (`tests/fixtures/golden-data/`) — a REAL data dir (real records produced by the app, never hand-edited), copied to a temp dir and read through the production paths via the `LH_DATA_DIR` seam. Pins that real data parses, flattens to a legal LLM wire, derives the graph end-to-end, covers every custom-marker kind, and that reads never write. **The fixture law:** an intentional on-disk format change updates the fixtures in the same commit — see the fixture README.
 
+## Extraction rig
+
+`npm test` never calls a model, so it can't tell whether a change to the extraction prompts makes the graph better. The extraction rig (`scripts/extraction-rig/`, design in `docs/superpowers/specs/2026-12-03-extraction-rig-design.md`) can. It runs the real pipeline (extractor, auditor, merger) of two code versions on chosen stretches of real documents, several times each, and writes a side-by-side report. The report covers:
+
+- concepts: new, and linked to other documents
+- links that only reach a duplicate of the same document
+- sections with findings
+- bundled and task-shaped names
+- chains
+- cost
+- anchors: concepts a case must link to
+
+```bash
+npm run rig -- pull                                    # snapshot the graph and the case documents from the server (read-only)
+npm run rig -- --base origin/main --candidate .        # compare; --runs N (default 3), --cases a,b
+```
+
+- **Never the live data.** Each run copies the snapshot into a fresh temporary data dir. It then removes the case's own document from the copy, so the run is a first import whose links go to other documents. The copy is deleted after the run.
+- **The key stays on the server.** Every model call goes over ssh to the app container (`relay.cjs`), which adds the stored Anthropic key. Only `POST /v1/messages` is forwarded.
+- **Outside the repo,** because the repo is public:
+  - `~/.config/learnharness/rig.env`: `RIG_SSH`, `RIG_CONTAINER`, and optionally `RIG_DATA_DIR` and `RIG_BUDGET_USD` (default $3)
+  - `~/.config/learnharness/rig/cases.json`: `[{ "name", "doc", "sections"?, "anchors"? }]`
+  - `~/.cache/learnharness-rig/`: the snapshot, worktrees for compared refs, and `runs/<time>/{report.md,results.json}`
+- **Budget.** The rig estimates high before it starts and refuses to start above the budget. Once the actual cost passes the budget, it starts no new runs.
+- **Tests.** Only the rig's pure parts run in `npm test` (`tests/extraction-rig.test.ts`).
+
 ## Lineage
 
 The teaching methodology comes from an Obsidian-based POC (its `knowledge graph design.md` was the original epistemic-model source, since amended — see the amendments table in `docs/vision.md`). The harness was originally built on the pi agent SDK, pivoted to standalone Next.js + the Vercel AI SDK, and later swapped its LLM engine back to pi-ai, while the AI SDK's `UIMessage` client protocol has since been dropped for the native pi event wire ([`docs/pi-engine-swap.md`](pi-engine-swap.md)).
