@@ -8,7 +8,7 @@
 import { createDescriber } from "../agent/subagents/describe.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { attribution, extraction, resolveEngine, topicist } from "./chat-handler.ts";
-import { deleteSource, retireSource } from "../core/graph-deletion.ts";
+import { deleteSource, discardSource, retireSource } from "../core/graph-deletion.ts";
 import type { DocumentStore } from "../core/ports.ts";
 import { docIndex } from "./doc-index.ts";
 import { library as okfLibrary } from "./okf-library.ts";
@@ -56,6 +56,10 @@ export const documents = createDocumentService({
 	ocr,
 	notify: (event) => notify(event),
 	retireSource: (oldId, replacementId) => void retireSource(stores.graphStore, oldId, replacementId),
+	discardSource: (sourceId, keeperId) => {
+		discardSource(stores.graphStore, sourceId, keeperId);
+		docIndex.pruneConcepts(); // vectors of the concepts that went
+	},
 	sourceBusy: (sourceId) => extractionStatuses().some((run) => run.chatId === sourceId),
 	extractionBusy: () => extractionStatuses().length > 0,
 	deleteSource: (sourceId) => {

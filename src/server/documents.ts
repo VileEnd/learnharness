@@ -143,9 +143,13 @@ export interface DocumentServiceDeps {
 	chunkTokens?(): number;
 	/** Give up a rebuilt document's old source, its replacement complete. */
 	retireSource?(oldId: string, replacementId: string): void;
+	/** Take a refused re-extraction's own source out of the graph (concepts only
+	 *  it supports go, shared ones lose its provenance) and move its usage to the
+	 *  source the document keeps. */
+	discardSource?(sourceId: string, keeperId: string): void;
 	/** Is an extraction running on this source right now? */
 	sourceBusy?(sourceId: string): boolean;
-	/** Concepts may have gone (a rebuild, a replace or a delete finished): a side channel, contained. */
+	/** Concepts may have gone (a rebuild, a replace or a delete finished, or a refused one was cleaned up): a side channel, contained. */
 	onRebuilt?(): void | Promise<void>;
 	/** Take a deleted document's source out of the graph (concepts only it
 	 *  supports go, shared ones stay) and everything derived from them. */
@@ -258,10 +262,19 @@ function documentText(file: IncomingFile): string | null {
 	return text !== null && isNowebFile(file.name) ? nowebToMarkdown(text) : text;
 }
 
-/** A rebuild that finds under this share of a document's concepts went wrong
- *  somewhere, even though every chunk reported success: removing the old ones
- *  cannot be undone, so they stay. */
+/** A Replace or a .nw rebuild that finds under this share of a document's
+ *  concepts went wrong somewhere, even though every chunk reported success:
+ *  removing the old ones cannot be undone, so they stay. (A re-extraction from
+ *  the stored text is trusted instead: the owner's call, 2026-12-03.) */
 const MIN_REBUILD_SHARE = 0.25;
+
+/** A swap whose result a guard refused: the old concepts stay, and the message says why. */
+class SwapRefusedError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "SwapRefusedError";
+	}
+}
 
 const stem = (name: string) => name.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "") || name;
 
@@ -415,9 +428,11 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		});
 	}
 
-	/** Why a background import failed, for its push (undefined = "could not finish"). Only a
-	 *  failed extraction has something to re-extract; a rejection before it (describe, tagging) does not. */
+	/** Why a background import failed, for its push (undefined = "could not finish"): a refused swap's
+	 *  own message, or a rejected key. Only a failed extraction has something to re-extract; a
+	 *  rejection before it (describe, tagging) does not. */
 	function pushReason(err: unknown): string | undefined {
+		if (err instanceof SwapRefusedError) return err.message;
 		const rejection = keyRejectionOf(err);
 		if (!rejection) return undefined;
 		return err instanceof NotesImportError ? rejection.forExtraction() : rejection.message;
@@ -486,30 +501,56 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		}
 	}
 
+	/** Concepts went (a swap, a refused swap's leftovers): a side channel, contained. */
+	function conceptsWent(id: string): void {
+		void Promise.resolve()
+			.then(() => deps.onRebuilt?.())
+			.catch((err: unknown) => console.error(`[documents] after extracting ${id}:`, err));
+	}
+
 	/** EXTRACT UNDER A NEW SOURCE, then give up the old one. Shared by rebuild
-	 *  and replace. The old source goes only after EVERY chunk has succeeded, the
-	 *  new one holds a fair share of what the old one had, and the text is still
-	 *  the one extracted; until then both stand, and a failed or stopped run can
-	 *  simply be retried (it reads the whole document again). The document moves
+	 *  and replace. The old source goes only after EVERY chunk has succeeded and
+	 *  the text is still the one extracted; Replace and the .nw rebuild also need
+	 *  the new source to hold a fair share of what the old one had, while a
+	 *  re-extraction from the stored text (`trust`) is taken as it is, even with
+	 *  far fewer concepts or none. Until then both stand, and a failed or stopped
+	 *  run can simply be retried (it reads the whole document again). A refused
+	 *  result takes its own concepts with it and says why. The document moves
 	 *  to the new source before the old one goes: dying in between then costs a
 	 *  few leftover concepts, never the concepts themselves or another run. */
-	async function swapSource(oldSourceId: string, meta: DocumentMeta, markdown: string, newSourceId: string, name: string): Promise<ImportCompletion> {
+	async function swapSource(
+		oldSourceId: string,
+		meta: DocumentMeta,
+		markdown: string,
+		newSourceId: string,
+		name: string,
+		{ trust = false }: { trust?: boolean } = {},
+	): Promise<ImportCompletion> {
 		const done = await extract({ ...meta, sourceId: newSourceId }, name, markdown);
 		const found = conceptsOf(newSourceId);
 		const had = conceptsOf(oldSourceId);
-		if (found === 0) throw new Error("The new extraction found no concepts, so the existing ones were kept.");
-		if (found < had * MIN_REBUILD_SHARE) {
-			throw new Error(`The new extraction found only ${found} concepts where this document had ${had}, so the existing ones were kept.`);
+		/** The old concepts stay: the run's own go (its cost moves to the source the document keeps). */
+		const refuse = (reason: string): SwapRefusedError => {
+			console.warn(`[documents] ${meta.id}: re-extraction refused (found ${found}, had ${had}): ${reason}`);
+			try {
+				deps.discardSource?.(newSourceId, store.getMeta(meta.id)?.sourceId ?? oldSourceId);
+				conceptsWent(meta.id);
+			} catch (err) {
+				console.error(`[documents] could not remove the refused run's concepts of ${meta.id}:`, err);
+			}
+			return new SwapRefusedError(reason);
+		};
+		if (!trust && found === 0) throw refuse("The new extraction found no concepts, so the existing ones were kept.");
+		if (!trust && found < had * MIN_REBUILD_SHARE) {
+			throw refuse(`The new extraction found only ${found} concepts where this document had ${had}, so the existing ones were kept.`);
 		}
 		const latest = store.getMeta(meta.id);
 		if (latest?.contentHash !== meta.contentHash) {
-			throw new Error("The document changed during the extraction, so the existing concepts were kept.");
+			throw refuse("The document changed during the extraction, so the existing concepts were kept.");
 		}
 		store.save({ ...latest, sourceId: newSourceId, updatedAt: now() }, markdown);
 		deps.retireSource?.(oldSourceId, newSourceId);
-		void Promise.resolve()
-			.then(() => deps.onRebuilt?.())
-			.catch((err: unknown) => console.error(`[documents] after extracting ${meta.id}:`, err));
+		conceptsWent(meta.id);
 		return done;
 	}
 
@@ -804,14 +845,15 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		return { markdown, sourceId: nextSourceId(meta.contentHash, meta.sourceId), kind: "text" };
 	}
 
-	/** REBUILD (re-extract) a document from its stored text. A .nw document has its text converted at once, so search and the
+	/** REBUILD (re-extract) a document from its stored text. A raw .nw document has its text converted at once, so search and the
 	 *  reader improve right away, and its concepts are extracted again under a
 	 *  source of their own. The old source is given up only after EVERY chunk has
-	 *  succeeded and the new one holds a fair share of what the old one had; until
-	 *  then both stand, and a failed or stopped run can simply be retried (it
-	 *  re-reads the whole document). The document moves to the new source before
-	 *  the old one goes: dying in between then costs a few leftover concepts,
-	 *  never the concepts themselves or the price of another run. */
+	 *  succeeded (a .nw rebuild also needs a fair share of what the old one had;
+	 *  a re-extraction from the stored text does not); until then both stand, and
+	 *  a failed or stopped run can simply be retried (it re-reads the whole
+	 *  document). The document moves to the new source before the old one goes:
+	 *  dying in between then costs a few leftover concepts, never the concepts
+	 *  themselves or the price of another run. */
 	function rebuild(id: string): RebuildTicket {
 		const meta = store.getMeta(id);
 		const markdown = store.readMarkdown(id);
@@ -823,7 +865,7 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		const converted: DocumentMeta = plan.markdown === markdown ? meta : { ...meta, ...fingerprint(plan.markdown), updatedAt: now() };
 		const completion = settle(async () => {
 			if (converted !== meta) store.save(converted, plan.markdown);
-			return swapSource(meta.sourceId, converted, plan.markdown, plan.sourceId, converted.title);
+			return swapSource(meta.sourceId, converted, plan.markdown, plan.sourceId, converted.title, { trust: plan.kind === "text" });
 		}, meta.title).finally(() => rebuilding.delete(key));
 		return { ok: true, docId: id, completion };
 	}

@@ -281,10 +281,28 @@ export function deleteChatTraces(
  */
 export function retireSource(graphStore: GraphStore, oldId: string, replacementId: string): ChatDeletionStats {
 	const stats = deleteChatTraces(graphStore, oldId, "delete-nodes", { reassignChainsTo: replacementId });
-	const old = graphStore.readSources().find((s) => s.id === oldId);
-	for (const entry of old?.extractions ?? []) graphStore.appendSourceUsage(replacementId, entry);
-	graphStore.removeSource(oldId);
+	moveUsageAndRemove(graphStore, oldId, replacementId);
 	return stats;
+}
+
+/**
+ * A re-extraction the document service refused (its result failed a guard):
+ * the run's own source leaves the ledgers as a deleted document's does
+ * (concepts only it supports die, shared ones lose its provenance, none of its
+ * chains is carried over), and its record goes, its usage moved first to the
+ * source the document keeps. Synchronous for the same reason as deleteChatTraces.
+ */
+export function discardSource(graphStore: GraphStore, sourceId: string, keeperId: string): ChatDeletionStats {
+	const stats = deleteChatTraces(graphStore, sourceId, "delete-nodes");
+	moveUsageAndRemove(graphStore, sourceId, keeperId);
+	return stats;
+}
+
+/** A source record goes, its usage moved to another first: what was spent still counts. */
+function moveUsageAndRemove(graphStore: GraphStore, fromId: string, toId: string): void {
+	const from = graphStore.readSources().find((s) => s.id === fromId);
+	for (const entry of from?.extractions ?? []) graphStore.appendSourceUsage(toId, entry);
+	graphStore.removeSource(fromId);
 }
 
 /** What deleting a source would take: the concepts only it supports (they
