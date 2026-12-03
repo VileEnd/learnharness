@@ -225,6 +225,8 @@ def selected_record(record: dict[str, Any], *, include_agent_thinking: bool = Fa
             "Actual UI reveal/viewing is not recorded. A pending call has no persisted result; failed results are not successful answers.",
             "Answer details are authoritative snapshots. Display indexes must not be mapped to raw authored option order.",
             "Unknown markers/content/metadata have unsupported/unrendered semantics; their stored fields are preserved.",
+            *(["Kind notes: a canvas plus a chat. No plan and no graph writes; it is learner-authored working material, not a teaching or practice session."]
+              if selected.get("kind") == "notes" else []),
         ],
         "omissions": omissions, "omitted_field_count": len(omissions),
     }

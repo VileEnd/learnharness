@@ -2,7 +2,8 @@
 
 The files are the user's record, not an import format to rewrite. Work read-only.
 The bundled readers make common views convenient; they are not required for custom
-analysis. This reference describes native session/graph format **1**. An absent
+analysis. This reference describes native graph format **1** and session formats **1** and **2**
+(notes sessions are stamped 2; teach and practice stay 1). An absent
 version stamp means v1. Older fields within that format are described below;
 pre-native `parts`/UIMessage transcripts are a different, unsupported dialect.
 
@@ -36,8 +37,8 @@ Each `chats/*.json` file is an object with:
 | --- | --- |
 | `id`, `title` | Stable session identity and user-visible name |
 | `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
-| `kind` | `teach` or `practice`; absent means `teach` |
-| `version` | Format stamp; absent means v1 |
+| `kind` | `teach`, `practice`, or `notes`; absent means `teach`. A `notes` session is a canvas plus a chat: it has no plan (`tree`) and writes nothing to the graph |
+| `version` | Format stamp; absent means v1; `notes` sessions are v2 |
 | `messages` | Complete stored chronological history, including custom app markers |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |
 | `turns`, `extractions` | Parallel usage/cost-observation logs, not learner answers |

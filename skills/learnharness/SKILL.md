@@ -104,7 +104,8 @@ python3 -B scripts/sessions.py read chat_EXAMPLE --include-agent-thinking
 python3 -B scripts/sessions.py read chat_EXAMPLE --include-operations
 ```
 
-`list` indexes all saved teaching/practice sessions, including ones that have not
+`list` indexes all saved teaching, practice and notes sessions (`kind` shows which; notes is a
+canvas plus a chat, with no plan and no graph writes), including ones that have not
 contributed to the graph. `read` returns the complete selected content, without an
 automatic size cap or summary replacing the learner's words.
 
