@@ -28,6 +28,8 @@ NODE_ENV=test npx tsx --import ./tests/setup.ts --test --test-name-pattern="<reg
 python3 -B -m unittest discover -s tests/skills -v
 # Python tests for the VM's deploy scripts (deploy/nixos/deploy.py, wg-apply.py): no Docker, no network
 python3 -I -B -m unittest discover -s tests/deploy -v
+# extraction quality rig: real pipeline of two refs on the owner's cases, key relayed via the server (docs/development.md "Extraction rig"; costs money, never in CI)
+npm run rig -- --base origin/main --candidate .
 
 # standalone packaging checks (CI order, after npm run build; the Dockerfile runs them too)
 node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && node scripts/smoke-server.mjs && node scripts/smoke-image-runtime.mjs
