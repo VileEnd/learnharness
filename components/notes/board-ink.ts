@@ -38,6 +38,13 @@ function onBoard(target: AnnotationTarget, board: DrawingScene, snapshot: Drawin
 	return identity(marked) === identity(live);
 }
 
+/** The board snapshots worth fetching: those with at least one annotate call not in `dismissed`, in record order.
+ *  A snapshot nobody marked (or whose marks were all dismissed) is never downloaded. */
+export function markedSnapshotIds(messages: readonly unknown[], dismissed: readonly string[] = []): string[] {
+	const skip = new Set(dismissed);
+	return boardSnapshotIdsOfRecord(messages).filter((id) => annotationsOf(messages, id).some(({ callId }) => !skip.has(callId)));
+}
+
 /** The tutor's marks still drawable on the live board, one entry per annotate call, in record order. `snapshots`:
  *  the marked drawings' scenes by drawing id (a missing one contributes nothing until it loads). */
 export function notesMarksOf(messages: readonly unknown[], board: DrawingScene, snapshots: ReadonlyMap<string, DrawingScene>): BoardMarks[] {

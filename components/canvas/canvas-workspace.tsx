@@ -43,7 +43,7 @@ import { isTopModal, useModal } from "@/components/ui/use-modal";
 import type { Viewport } from "@/components/pan-zoom";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
-import { boardSnapshotIdsOfRecord, hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
+import { hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
 import { CanvasEngine, type CanvasTool } from "./canvas-engine";
 import { fitImageSize, PALETTE_NAMES, revealView, screenColor } from "./geometry";
 import { CanvasObjectsLayer, uploadAsset } from "./canvas-objects";
@@ -52,9 +52,14 @@ import type { Side } from "./note-layout.ts";
 import { useDrawingScene, useDrawingScenes } from "./use-drawing-scene";
 import { HintStrip, HintsButton } from "./hints";
 import { mergeBoardConflict, pickBoardDraft, pickDraft, readConflict, readLocalDraft, writeLocalDraft, type ServerDraft } from "./draft";
-import { notesMarksOf, type BoardMarks } from "@/components/notes/board-ink";
+import { markedSnapshotIds, notesMarksOf, type BoardMarks } from "@/components/notes/board-ink";
 
 export const AUTOSAVE_MS = 2000;
+/** Browsers refuse a keepalive request whose body is over 64 KiB; stay clear of it. */
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
+/** The board alert when a save is refused for size (the scene caps), and for any other refusal. */
+export const BOARD_TOO_BIG = "This canvas is too big to save. Remove something or start new notes.";
+export const BOARD_NOT_SAVED = "This canvas couldn't be saved. Your changes are kept on this device for now.";
 /** The drawing pad's draft key (drafts/<callId>.json): one per chat, emptied when a drawing is attached. */
 export const FREE_DRAWING_CALL_ID = "free-drawing";
 export const EMPTY_SCENE: DrawingScene = { version: 1, objects: [] };
@@ -188,6 +193,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const pendingRefreshRef = useRef(false);
 	const unreadableRef = useRef(false);
 	const [unreadable, setUnreadable] = useState(false);
+	// Board: the last save was refused (not a 409): "size" for a board over the caps, else "other". Cleared by a save.
+	const [saveFailed, setSaveFailed] = useState<"size" | "other" | null>(null);
 	const dirtyRef = useRef(false);
 	const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const savingRef = useRef(false);
@@ -250,9 +257,19 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		mirror(merged.scene, merged.rev, merged.save);
 		return merged.save;
 	}, [mirror]);
+	// The mirror is written with the autosave (debounced), not on every commit: a big board serialised on each
+	// stroke costs too much. writeLocalDraft swallows a quota error, so a full localStorage never blocks the save.
+	const mirrorNow = useCallback(() => {
+		if (dirtyRef.current) mirror(sceneRef.current, revRef.current, true);
+	}, [mirror]);
+	const mirrorNowRef = useRef(mirrorNow);
+	mirrorNowRef.current = mirrorNow;
 	const scheduleSave = useCallback(() => {
 		if (saveTimer.current) clearTimeout(saveTimer.current);
-		saveTimer.current = setTimeout(() => void saveNowRef.current(), AUTOSAVE_MS);
+		saveTimer.current = setTimeout(() => {
+			mirrorNowRef.current();
+			void saveNowRef.current();
+		}, AUTOSAVE_MS);
 	}, []);
 
 	// ── draft save (server, revisioned) ──
@@ -271,6 +288,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			});
 			if (res.ok) {
 				const { rev } = (await res.json()) as { rev: number };
+				setSaveFailed(null);
 				revRef.current = rev;
 				baseRef.current = snapshot;
 				if (sceneRef.current === snapshot) {
@@ -305,6 +323,11 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 					mirror(cur.scene, cur.rev, false);
 					setNotice("Updated from your other device");
 				}
+			} else if (board) {
+				// A refused save (not a conflict) is never silent on the board: over the caps (a 413, or the scene
+				// validator's "too many …") it says the board is too big, else that it was not saved.
+				const err = ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
+				setSaveFailed(res.status === 413 || (typeof err === "string" && /^too many /.test(err)) ? "size" : "other");
 			}
 			// Other failures (offline, 5xx): stay dirty; the local mirror holds the scene.
 		} catch {
@@ -326,10 +349,10 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			sceneRef.current = next;
 			setScene(next);
 			dirtyRef.current = true;
-			mirror(next, revRef.current, true);
-			if (!unreadableRef.current) scheduleSave();
+			// The autosave writes the mirror; an unreadable board never saves, so it still mirrors (debounced).
+			scheduleSave();
 		},
-		[mirror, scheduleSave],
+		[scheduleSave],
 	);
 
 	// ── board: the server board changed (boardRefreshKey): GET it and merge ──
@@ -368,21 +391,38 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	};
 	const onGestureEndRef = useRef(onGestureEnd);
 	onGestureEndRef.current = onGestureEnd;
-	// Best effort on the way out (tab closed, app switched away on a phone): send unsaved board edits now. The
-	// response is lost with the page; the mirror and its merge base cover a send that fails.
+	// On the way out, unsaved board edits go up now. A phone switching apps fires no pagehide, only
+	// visibilitychange → hidden; the page still runs then, so that is a normal save (its answer still lands). On
+	// pagehide (the tab closing) the page is gone before any answer: a keepalive request outlives it, but browsers
+	// refuse keepalive bodies over 64 KiB, so a bigger board is sent as a plain request (best effort). The mirror,
+	// written first, and its merge base cover a send that fails. Coming back (visible) catches up with the server.
 	useEffect(() => {
 		if (!board) return;
-		const onHide = () => {
+		const onVisibility = () => {
+			if (document.visibilityState === "hidden") {
+				mirrorNowRef.current();
+				void saveNowRef.current();
+			} else if (document.visibilityState === "visible") {
+				void refreshRef.current();
+			}
+		};
+		const onPageHide = () => {
 			if (!dirtyRef.current || unreadableRef.current) return;
+			mirrorNowRef.current();
+			const body = JSON.stringify({ scene: sceneRef.current, baseRev: revRef.current });
 			void fetch(`/api/chats/${encodeURIComponent(chatId)}/drawings/drafts/${encodeURIComponent(callId)}`, {
 				method: "PUT",
-				keepalive: true,
+				keepalive: new TextEncoder().encode(body).length < KEEPALIVE_MAX_BYTES,
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ scene: sceneRef.current, baseRev: revRef.current }),
+				body,
 			}).catch(() => {});
 		};
-		window.addEventListener("pagehide", onHide);
-		return () => window.removeEventListener("pagehide", onHide);
+		document.addEventListener("visibilitychange", onVisibility);
+		window.addEventListener("pagehide", onPageHide);
+		return () => {
+			document.removeEventListener("visibilitychange", onVisibility);
+			window.removeEventListener("pagehide", onPageHide);
+		};
 	}, [board, chatId, callId]);
 	// uploadSnapshot is declared below (it reads the engine); the host's handle reads it through this ref.
 	const uploadSnapshotRef = useRef<() => Promise<string | undefined>>(async () => undefined);
@@ -435,7 +475,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		})();
 		return () => {
 			cancelled = true;
-			// Minimising/closing flushes the draft right away.
+			// Minimising/closing flushes the draft (and the mirror) right away.
+			mirrorNowRef.current();
 			void saveNowRef.current();
 			engine.destroy();
 			engineRef.current = null;
@@ -594,7 +635,10 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		onCheck?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
 	};
 	// The marked snapshots' scenes: a mark counts only while its target is still the object the tutor saw.
-	const snapshotIds = useMemo(() => (board ? boardSnapshotIdsOfRecord(messages) : []), [board, messages]);
+	// Only the snapshots something still marks: an unmarked or all-dismissed one is never downloaded (and nothing
+	// before the board is loaded, whose `dismissed` decides).
+	const dismissedKey = (scene.dismissed ?? []).join(",");
+	const snapshotIds = useMemo(() => (board && loaded ? markedSnapshotIds(messages, dismissedKey ? dismissedKey.split(",") : []) : []), [board, loaded, messages, dismissedKey]);
 	const snapshots = useDrawingScenes(chatId, snapshotIds);
 	const boardMarks = useMemo<BoardMarks[]>(() => (board ? notesMarksOf(messages, scene, snapshots) : []), [board, messages, scene, snapshots]);
 	const dismissMarks = (markCallId: string) => {
@@ -684,9 +728,9 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				</button>}
 			</div>
 
-			{board && (unreadable || error) && (
+			{board && (unreadable || saveFailed || error) && (
 				<p role="alert" data-testid="board-alert" className="mb-2 shrink-0 rounded-md border border-destructive/40 px-3 py-1.5 text-sm text-destructive">
-					{unreadable ? "This canvas couldn't be read." : error}
+					{unreadable ? "This canvas couldn't be read." : saveFailed === "size" ? BOARD_TOO_BIG : saveFailed ? BOARD_NOT_SAVED : error}
 				</p>
 			)}
 

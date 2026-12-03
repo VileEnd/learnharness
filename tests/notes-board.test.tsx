@@ -35,10 +35,11 @@ type Mod = typeof import("../components/canvas/canvas-workspace.tsx");
 type InkMod = typeof import("../components/notes/board-ink.ts");
 let CanvasWorkspace: Mod["CanvasWorkspace"];
 let notesMarksOf: InkMod["notesMarksOf"];
+let markedSnapshotIds: InkMod["markedSnapshotIds"];
 let createRoot: typeof import("react-dom/client").createRoot;
 before(async () => {
 	({ CanvasWorkspace } = await import("../components/canvas/canvas-workspace.tsx"));
-	({ notesMarksOf } = await import("../components/notes/board-ink.ts"));
+	({ notesMarksOf, markedSnapshotIds } = await import("../components/notes/board-ink.ts"));
 	({ createRoot } = await import("react-dom/client"));
 });
 
@@ -55,10 +56,21 @@ const stroke = (id: string): DrawingObject => ({ id, z: 1, type: "stroke", brush
 
 /** The board draft endpoint: rev 0 = no draft (404), stale baseRev = 409 with the current draft, unreadable = 409 without one. */
 function fakeServer(initial: DrawingScene | null) {
-	const srv = { scene: initial ?? scene(), rev: initial ? 1 : 0, unreadable: false, snapshots: {} as Record<string, DrawingScene>, puts: [] as Array<{ scene: DrawingScene; baseRev: number; status: number }>, gets: 0 };
+	const srv = {
+		scene: initial ?? scene(),
+		rev: initial ? 1 : 0,
+		unreadable: false,
+		/** A PUT refused with this status and body (not a 409). */
+		refuse: null as { status: number; json: unknown } | null,
+		snapshots: {} as Record<string, DrawingScene>,
+		snapshotGets: [] as string[],
+		puts: [] as Array<{ scene: DrawingScene; baseRev: number; status: number; keepalive?: boolean }>,
+		gets: 0,
+	};
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
 		const snap = /\/drawings\/(drw_\w+)$/.exec(url);
+		if (snap) srv.snapshotGets.push(snap[1]!);
 		if (snap && srv.snapshots[snap[1]!]) return Response.json({ scene: srv.snapshots[snap[1]!] });
 		if (!url.endsWith("/drawings/drafts/board")) return Response.json({ error: "Not found" }, { status: 404 });
 		if (!init?.method || init.method === "GET") {
@@ -68,10 +80,11 @@ function fakeServer(initial: DrawingScene | null) {
 		}
 		const body = JSON.parse(String(init.body)) as { scene: DrawingScene; baseRev: number };
 		const reply = (status: number, json: unknown) => {
-			srv.puts.push({ ...body, status });
+			srv.puts.push({ ...body, status, ...(init.keepalive ? { keepalive: true } : {}) });
 			return Response.json(json, { status });
 		};
 		if (srv.unreadable) return reply(409, { error: "Conflict" });
+		if (srv.refuse) return reply(srv.refuse.status, srv.refuse.json);
 		if (body.baseRev !== srv.rev) return reply(409, { scene: srv.scene, rev: srv.rev });
 		srv.scene = body.scene;
 		srv.rev++;
@@ -270,6 +283,106 @@ describe("board mode", () => {
 		await b.unmount();
 	});
 
+	it("a refused save shows on the board alert: too big for the caps, else not saved; a later save clears it", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const srv = fakeServer(null);
+		const b = await mount();
+		const draw = async (at: number) => {
+			await act(async () => {
+				fire(b.q("canvas-surface")!, "pointerdown", ptr(at, at));
+				fire(b.q("canvas-surface")!, "pointermove", ptr(at + 30, at + 30));
+				fire(b.q("canvas-surface")!, "pointerup", ptr(at + 30, at + 30));
+			});
+		};
+		srv.refuse = { status: 400, json: { error: "too many points (max 200000)" } };
+		await draw(10);
+		await autosave(t.mock.timers);
+		assert.equal(b.q("board-alert")?.textContent, "This canvas is too big to save. Remove something or start new notes.");
+		srv.refuse = { status: 413, json: { error: "Payload Too Large" } };
+		await draw(60);
+		await autosave(t.mock.timers);
+		assert.equal(b.q("board-alert")?.textContent, "This canvas is too big to save. Remove something or start new notes.");
+		srv.refuse = { status: 500, json: { error: "boom" } };
+		await draw(110);
+		await autosave(t.mock.timers);
+		assert.equal(b.q("board-alert")?.textContent, "This canvas couldn't be saved. Your changes are kept on this device for now.");
+		srv.refuse = null;
+		await draw(160);
+		await autosave(t.mock.timers);
+		assert.equal(b.q("board-alert"), null);
+		assert.deepEqual(ids(srv.scene), ["s1", "s2", "s3", "s4"]);
+		await b.unmount();
+	});
+
+	it("the mirror is written by the autosave, not per stroke; a full localStorage does not stop the save", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const srv = fakeServer(null);
+		const b = await mount();
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		assert.equal(store.get("lh:draft:c1:board"), undefined, "no mirror per stroke");
+		await autosave(t.mock.timers);
+		assert.deepEqual(ids((JSON.parse(store.get("lh:draft:c1:board")!) as { scene: DrawingScene }).scene), ["s1"]);
+		const ls = win.localStorage as { setItem: (k: string, v: string) => void };
+		const setItem = ls.setItem;
+		ls.setItem = () => {
+			throw new Error("QuotaExceededError");
+		};
+		try {
+			await act(async () => {
+				fire(b.q("canvas-surface")!, "pointerdown", ptr(100, 100));
+				fire(b.q("canvas-surface")!, "pointermove", ptr(140, 140));
+				fire(b.q("canvas-surface")!, "pointerup", ptr(140, 140));
+			});
+			await autosave(t.mock.timers);
+		} finally {
+			ls.setItem = setItem;
+		}
+		assert.deepEqual(ids(srv.scene), ["s1", "s2"], "saved despite the quota error");
+		await b.unmount();
+	});
+
+	it("hidden saves at once with a normal request; visible catches up; pagehide uses keepalive only under 60 KiB", async () => {
+		const srv = fakeServer(null);
+		const b = await mount();
+		const doc = dom.document as unknown as { visibilityState: string };
+		const setVisibility = async (v: string) => {
+			Object.defineProperty(doc, "visibilityState", { value: v, configurable: true });
+			await act(async () => fire(dom.document as unknown as Element, "visibilitychange"));
+			await settle();
+		};
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		await setVisibility("hidden");
+		assert.deepEqual(srv.puts.map((p) => [p.status, p.keepalive]), [[200, undefined]], "saved without waiting for the autosave");
+		srv.scene = scene(stroke("s1"), aiBlock());
+		srv.rev = 2;
+		const gets = srv.gets;
+		await setVisibility("visible");
+		assert.equal(srv.gets, gets + 1, "coming back refreshes");
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
+		// pagehide: a small board goes keepalive, a big one (> 60 KiB) as a plain request.
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		await act(async () => fire(dom.window as unknown as Element, "pagehide"));
+		await settle();
+		assert.equal(srv.puts.at(-1)!.keepalive, true);
+		await b.unmount();
+	});
+
+	it("pagehide sends a board over 60 KiB as a plain request, never keepalive", async () => {
+		const big = (id: string, y: number) => text(id, 0, y, { source: "x".repeat(19_000) });
+		const srv = fakeServer(scene(big("o1", 0), big("o2", 100), big("o3", 200), big("o4", 300)));
+		const b = await mount();
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		await act(async () => fire(dom.window as unknown as Element, "pagehide"));
+		await settle();
+		assert.equal(srv.puts.length, 1);
+		assert.equal(srv.puts[0]!.keepalive, undefined);
+		await b.unmount();
+	});
+
 	it("an AI block carries the provenance look", async () => {
 		fakeServer(scene(text("o1"), aiBlock()));
 		const b = await mount();
@@ -349,6 +462,26 @@ describe("notesMarksOf (Review Focus 2)", () => {
 		assert.ok(!b.q("board-ink-dismiss-call_b"), "the note is gone");
 		await settle();
 		assert.deepEqual(srv.scene.dismissed, ["call_b"], "saved");
+		await b.unmount();
+	});
+});
+
+describe("only marked snapshots are fetched", () => {
+	const D3 = "drw_000000000003";
+	const D4 = "drw_000000000004";
+	const D5 = "drw_000000000005";
+	const mark = [{ kind: "circle", target: { object: "o1" } }];
+	const record = [snapshot(D3), snapshot(D4), snapshot(D5), ...annotate("call_3", D3, mark), ...annotate("call_5", D5, mark), ...annotate("call_5b", D5, mark)];
+	it("markedSnapshotIds: a snapshot with a non-dismissed annotate call, in record order", () => {
+		assert.deepEqual(markedSnapshotIds(record), [D3, D5]);
+		assert.deepEqual(markedSnapshotIds(record, ["call_5"]), [D3, D5], "one of D5's calls is still live");
+		assert.deepEqual(markedSnapshotIds(record, ["call_5", "call_5b"]), [D3]);
+		assert.deepEqual(markedSnapshotIds([freeDrawing(D4), ...annotate("call_f", D4, mark)]), [], "a free drawing is no snapshot");
+	});
+	it("the board downloads only the marked, non-dismissed snapshots", async () => {
+		const srv = fakeServer({ ...scene(text("o1")), dismissed: ["call_5", "call_5b"] });
+		const b = await mount({ messages: record });
+		assert.deepEqual(srv.snapshotGets, [D3]);
 		await b.unmount();
 	});
 });
