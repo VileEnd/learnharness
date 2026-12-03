@@ -1,6 +1,6 @@
 {
 	"name": "learnharness",
-	"version": "0.94.0",
+	"version": "0.94.1",
 	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "VileEnd",
@@ -75,7 +75,16 @@
 		"zod": "^4.6.7"
 	},
 	"overrides": {
-		"katex": "$katex"
+		"katex": "$katex",
+		"@stryker-mutator/core": {
+			"minimatch": "^11.0.8"
+		},
+		"@typescript-eslint/typescript-estree": {
+			"minimatch": "^11.0.8"
+		},
+		"typed-rest-client": {
+			"qs": "^6.17.1"
+		}
 	},
 	"devDependencies": {
 		"@next/eslint-plugin-next": "^16.4.6",

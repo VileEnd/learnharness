@@ -338,11 +338,30 @@ class SessionsTest(unittest.TestCase):
         self.assertNotIn("<script>", self.render(source))
         self.assertIn("&lt;script&gt;", self.render(source))
 
+    def test_notes_session_v2_reads_and_lists_as_notes_but_v3_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.save(root, record(session_id="notes", kind="notes", version=2))
+            self.save(root, record(session_id="future", version=3))
+            listed = json.loads(self.cli(root, "--format", "json", "list").stdout)
+            self.assertEqual([s["kind"] for s in listed["sessions"]], ["notes"])
+            self.assertEqual({s["id"] for s in listed["skipped"]}, {"future"})
+            read = self.cli(root, "read", "notes")
+            self.assertEqual(read.returncode, 0, read.stderr)
+            self.assertIn("kind: notes · native format: 2", read.stdout)
+            self.assertIn("Kind notes: a canvas plus a chat", read.stdout + self.cli(root, "--format", "json", "read", "notes").stdout)
+            self.assertIn("Update the skill", self.cli(root, "read", "future").stderr)
+
+    def test_golden_notes_chat_is_readable(self):
+        selection = sessions.selected_record(sessions.read_chat(GOLDEN, "chat_mx6unp3q_cb7c9fbc"))
+        self.assertEqual(selection["record"]["kind"], "notes")
+        self.assertIn("kind: notes", sessions.render_markdown(selection))
+
     def test_cli_errors_isolated_list_and_missing_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.save(root, record())
-            self.save(root, record(session_id="future", version=2))
+            self.save(root, record(session_id="future", version=3))
             self.save(root, record(session_id="old", messages=[{"role": "assistant", "parts": []}]))
             (root / "chats" / "broken.json").write_text("{bad", encoding="utf-8")
             before = snapshot(root)
