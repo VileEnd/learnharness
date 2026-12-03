@@ -31,22 +31,26 @@ const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boole
 
 /**
  * The ids `mine` must give up in a merge: an id absent from `base` that both sides created with different content
- * (two devices each took the next free `s`/`o` number). Theirs keeps the id; mine's object is renamed to the next
- * free number (`s` for a stroke, `o` for anything else, as the board numbers them) over the union of the three scenes, so neither stroke is lost. Computed once per merge
+ * (two devices each took the next free `s`/`o` number). Theirs keeps the id; mine's object is renamed with its old
+ * prefix (`s<n>` stays `s`, anything else becomes `o`) to max+1 of that prefix over the union of the three scenes, so neither stroke is lost. Computed once per merge
  * and applied to every scene rebased through that merge (the undo/redo history), so the rename is consistent.
  */
 export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: DrawingScene): Map<string, string> {
 	const b = new Set(base.objects.map((o) => o.id));
 	const t = new Map(theirs.objects.map((o) => [o.id, o]));
-	const taken = new Set([...b, ...mine.objects.map((o) => o.id), ...t.keys()]);
+	// The next number per prefix: max+1 over every id on the three scenes (never a lower gap, which an undo entry
+	// may still hold).
+	const next = { s: 0, o: 0 };
+	for (const o of [...base.objects, ...mine.objects, ...theirs.objects]) {
+		const m = /^([so])(\d+)$/.exec(o.id);
+		if (m) next[m[1] as "s" | "o"] = Math.max(next[m[1] as "s" | "o"], Number(m[2]));
+	}
 	const renames = new Map<string, string>();
 	for (const o of mine.objects) {
 		if (b.has(o.id) || !t.has(o.id) || same(o, t.get(o.id))) continue;
-		const prefix = o.type === "stroke" ? "s" : "o";
-		let n = 1;
-		while (taken.has(`${prefix}${n}`)) n++;
-		const id = `${prefix}${n}`;
-		taken.add(id);
+		// The old id's prefix stays (the board numbers strokes and shapes `s`, typed objects `o`).
+		const prefix = /^s\d+$/.test(o.id) ? "s" : "o";
+		const id = `${prefix}${++next[prefix]}`;
 		renames.set(o.id, id);
 	}
 	return renames;

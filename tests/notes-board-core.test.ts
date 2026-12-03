@@ -158,11 +158,12 @@ test("mergeScenes: an id both sides created differently keeps both, mine renamed
 	assert.deepEqual(ids(mergeScenes(scene([]), scene([box("o1", 1)]), scene([box("o1", 1)]))), ["o1"], "the same new object is not duplicated");
 });
 
-test("mergeRenames: several clashes get distinct free numbers past every id on either side; typed objects take o", () => {
+test("mergeRenames: the old prefix stays, numbered max+1 over the union (never a lower gap); several clashes stay distinct", () => {
 	const stroke = (id: string, x: number): DrawingObject => ({ id, z: 1, type: "stroke", brush: "pen", color: "ink", size: 4, points: [[x, x, 0.5]] });
-	const base = scene([stroke("s1", 0)]);
-	const mine = scene([stroke("s1", 0), stroke("s2", 5), stroke("s3", 6), stroke("s4", 7), box("o1", 2, 9)]);
-	const theirs = scene([stroke("s1", 0), stroke("s2", 1), stroke("s3", 2), box("o1", 2, 3), box("o2", 2, 4)]);
-	assert.deepEqual([...mergeRenames(base, mine, theirs)], [["s2", "s5"], ["s3", "s6"], ["o1", "o3"]]);
+	const shape = (id: string, x: number): DrawingObject => ({ id, z: 1, type: "shape", shape: "line", color: "ink", strokeWidth: 2, x1: x, y1: 0, x2: 10, y2: 10 });
+	const base = scene([stroke("s1", 0), box("o5", 1)]);
+	const mine = scene([stroke("s1", 0), box("o5", 1), stroke("s3", 5), shape("s4", 6), box("o7", 2, 9), stroke("x1", 8)]);
+	const theirs = scene([stroke("s1", 0), box("o5", 1), stroke("s3", 2), shape("s4", 3), box("o7", 2, 3), stroke("s9", 4), stroke("x1", 1)]);
+	assert.deepEqual([...mergeRenames(base, mine, theirs)], [["s3", "s10"], ["s4", "s11"], ["o7", "o8"], ["x1", "o9"]]);
 	assert.deepEqual(renameObjects(scene([stroke("s2", 5)], ["c1"]), new Map([["s2", "s5"]])), scene([stroke("s5", 5)], ["c1"]));
 });
