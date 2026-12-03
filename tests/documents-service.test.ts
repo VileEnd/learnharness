@@ -27,7 +27,7 @@ const listRoute = await import("../app/api/documents/route.ts");
 const oneRoute = await import("../app/api/documents/[id]/route.ts");
 const estimateRoute = await import("../app/api/documents/estimate/route.ts");
 const { NotesImportError } = await import("../src/agent/subagents/extraction.ts");
-const { ProviderKeyRejectedError } = await import("../src/core/settings.ts");
+const { MonthlyCapReachedError, ProviderKeyRejectedError } = await import("../src/core/settings.ts");
 import type { OcrClient, OcrJob } from "../src/server/ocr-client.ts";
 import type { NotesImportInput } from "../src/agent/subagents/extraction.ts";
 
@@ -224,6 +224,19 @@ describe("pdf", () => {
 		const [m] = await extracting.service.importFiles([md("k.md", `# Key\n\n${prose(120, "k")}`)]);
 		await m!.completion!;
 		assert.deepEqual(extracting.pushed.map((e) => (e as { reason?: string }).reason), ["The Anthropic API key was rejected. Update it in Settings → Providers, then re-extract."]);
+	});
+
+	it("a spending-limit refusal's push says so, refused up front or mid-run", async () => {
+		const cap = new MonthlyCapReachedError(5, 5.01);
+		const upFront = harness({ importNotes: async () => { throw cap; } });
+		const [a] = await upFront.service.importFiles([md("c.md", `# Cap\n\n${prose(120, "c")}`)]);
+		await a!.completion!;
+		assert.deepEqual(upFront.pushed.map((e) => (e as { reason?: string }).reason), ["You've reached this month's spending limit ($5). Ask your admin to raise it."]);
+
+		const midRun = harness({ importNotes: async () => { throw new NotesImportError("partial", { nodes: 1, chains: 0 }, cap.message, { cause: cap }); } });
+		const [b] = await midRun.service.importFiles([md("d.md", `# Cap later\n\n${prose(120, "d")}`)]);
+		await b!.completion!;
+		assert.deepEqual(midRun.pushed.map((e) => (e as { reason?: string }).reason), ["You've reached this month's spending limit ($5). Ask your admin to raise it."]);
 	});
 
 	it("a scan whose text duplicates another document is skipped unless replace / new was chosen", async () => {

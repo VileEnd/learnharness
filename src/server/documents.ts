@@ -45,7 +45,7 @@ import {
 } from "../core/documents.ts";
 import type { Fingerprint } from "../core/documents.ts";
 import { isNowebFile, isRawNoweb, nowebToMarkdown } from "../core/noweb.ts";
-import { FACTORY_SETTINGS, isPolicyRefusal, keyRejectionOf, ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
+import { FACTORY_SETTINGS, isPolicyRefusal, keyRejectionOf, ModelsNotConfiguredError, policyRefusalOf, ProviderKeyMissingError } from "../core/settings.ts";
 import type { NotesImportInput } from "../agent/subagents/extraction.ts";
 import { NotesImportError } from "../agent/subagents/extraction.ts";
 import { chunkDocument } from "../agent/subagents/section-chunks.ts";
@@ -429,10 +429,12 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 	}
 
 	/** Why a background import failed, for its push (undefined = "could not finish"): a refused swap's
-	 *  own message, or a rejected key. Only a failed extraction has something to re-extract; a
-	 *  rejection before it (describe, tagging) does not. */
+	 *  own message, a policy refusal's copy (the spending limit), or a rejected key. Only a failed
+	 *  extraction has something to re-extract; a rejection before it (describe, tagging) does not. */
 	function pushReason(err: unknown): string | undefined {
 		if (err instanceof SwapRefusedError) return err.message;
+		const refusal = policyRefusalOf(err);
+		if (refusal) return refusal.message;
 		const rejection = keyRejectionOf(err);
 		if (!rejection) return undefined;
 		return err instanceof NotesImportError ? rejection.forExtraction() : rejection.message;

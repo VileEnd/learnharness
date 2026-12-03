@@ -12,6 +12,7 @@ import {
 	type ProviderKeyRejectedError,
 	isPolicyRefusal,
 	keyRejectionOf,
+	policyRefusalOf,
 	ROLE_SLOT,
 	type ModelSlotName,
 	type ProviderKeyMissing,
@@ -544,6 +545,20 @@ export const EXERCISE_RULE =
 	"exercise gets linked to what it practises. Course organisation - dates, deadlines, points, grading and bonus rules, " +
 	"contacts, how the course runs - is not knowledge either: drop it.";
 
+/** One idea per proposition, under the name the subject uses (0.96.1):
+ *  the auditor links findings to existing concepts by identity only, so a
+ *  bundle ("FIRST/FOLLOW/nullable") or a task-shaped name matches nothing in
+ *  the learner's script and stands apart from it. Larger stretches (0.96.0
+ *  packing) also tempted the extractor to fold small general rules into the
+ *  result they serve. Documents and notes only. */
+export const ONE_IDEA_RULE =
+	"ONE IDEA PER PROPOSITION, UNDER ITS STANDARD NAME. A proposition whose name joins several ideas (\"FIRST/FOLLOW/" +
+	"nullable\", \"dominators and natural loops\") is several propositions: submit each on its own. Name each with the " +
+	"term a textbook of the subject prints for it, never a label for this task or this stretch, so it meets the same idea " +
+	"in the learner's other material. A long stretch does not lower the bar: each general rule it states that an argument " +
+	"uses (a law or property such as reflexivity or transitivity, the form of a recurrence) is its own proposition, next " +
+	"to the result it serves.";
+
 export const DOCUMENT_FIELDS_RULE =
 	"For each new proposition, copy the id of the section it comes from into section (the ids under SECTIONS IN " +
 	"THIS STRETCH), and name the topics it belongs to in topics (from THE DOCUMENT'S TOPICS whenever one fits).";
@@ -556,8 +571,8 @@ export const SESSION_TOPICS_RULE =
 	"in the session's language - and spell the same subject the same way every time.";
 
 export const EXTRACTOR_INSTRUCTIONS = `${SESSION_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${SESSION_MESSAGE_ID_RULE}\n\n${SESSION_TOPICS_RULE}`;
-export const NOTES_EXTRACTOR_INSTRUCTIONS = `${NOTES_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${EXERCISE_RULE}`;
-export const DOCUMENT_EXTRACTOR_INSTRUCTIONS = `${DOCUMENT_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${EXERCISE_RULE}\n\n${DOCUMENT_FIELDS_RULE}`;
+export const NOTES_EXTRACTOR_INSTRUCTIONS = `${NOTES_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${EXERCISE_RULE}\n\n${ONE_IDEA_RULE}`;
+export const DOCUMENT_EXTRACTOR_INSTRUCTIONS = `${DOCUMENT_PREAMBLE}\n\n${EXTRACTION_CORE}\n\n${EXERCISE_RULE}\n\n${ONE_IDEA_RULE}\n\n${DOCUMENT_FIELDS_RULE}`;
 
 // ── the same-source digest (owner, 2026-09-30 evening; bounded 2026-11-12) ──
 // sourceDigest (today's full digest) and its token-bounded tiers live in
@@ -775,6 +790,10 @@ function runAuditor(
 		neverSubmitted: "the auditor never submitted a review",
 		extraTools: tools,
 		maxTurns: AUDITOR_MAX_TURNS,
+		// Its candidates are preloaded, so a review is normally one request
+		// (0.96.0 re-extraction: 67 auditor requests for 67 pieces): no
+		// cache write for that one request, despite the exploration tools.
+		uncachedFirstRequest: true,
 		prepareArguments: healStringifiedArrays,
 	});
 }
@@ -1775,8 +1794,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					// Same source-wide-abort law as the chat door: stop the
 					// run; isolated failures keep going.
 					if (failure instanceof Error && failure.name === "AbortError") break;
-					// A rejected key fails every later chunk the same way: stop.
-					if (keyRejectionOf(failure)) break;
+					// A rejected key or a policy refusal (the spending limit) fails
+					// every later chunk the same way: stop.
+					if (keyRejectionOf(failure) || policyRefusalOf(failure)) break;
 				}
 			}
 			// One layout pass for the whole run (it is a long synchronous
@@ -1791,6 +1811,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
 				const rejection = rejected.map((r) => keyRejectionOf(r.reason)).find((r) => r !== undefined);
 				if (rejection) throw new NotesImportError(outcome, mergedStats, rejection.forExtraction(), { cause: rejection });
+				const refusal = rejected.map((r) => policyRefusalOf(r.reason)).find((r) => r !== undefined);
+				if (refusal) throw new NotesImportError(outcome, mergedStats, refusal.message, { cause: refusal });
 				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
 			}
@@ -1802,7 +1824,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return stats;
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
-			if (isReportable(err)) reportRun(input.reportAs, "error", keyRejectionOf(err)?.forExtraction());
+			if (isReportable(err)) reportRun(input.reportAs, "error", keyRejectionOf(err)?.forExtraction() ?? policyRefusalOf(err)?.message);
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError || isPolicyRefusal(err)) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });

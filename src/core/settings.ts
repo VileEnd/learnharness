@@ -323,6 +323,15 @@ export function isPolicyRefusal(err: unknown): err is MonthlyCapReachedError | M
 	return err instanceof MonthlyCapReachedError || err instanceof ModelNotAllowedError || err instanceof PolicyUnavailableError;
 }
 
+/** The policy refusal behind an error (the spending limit, a model outside
+ *  the account, an unreadable policy): the error itself or its `cause`. Its
+ *  message is the learner-facing copy. */
+export function policyRefusalOf(err: unknown): MonthlyCapReachedError | ModelNotAllowedError | PolicyUnavailableError | undefined {
+	if (isPolicyRefusal(err)) return err;
+	if (err instanceof Error && isPolicyRefusal(err.cause)) return err.cause;
+	return undefined;
+}
+
 /** One slot's stored state. BYOK (owner, 2026-09-22): the WRITE side
  *  requires model (a level alone can never run — no factory floor); the
  *  sanitizer keeps whatever is on disk, but RESOLUTION treats a slot

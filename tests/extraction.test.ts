@@ -62,9 +62,10 @@ import {
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 	DOCUMENT_EXTRACTOR_INSTRUCTIONS,
 	EXERCISE_RULE,
+	ONE_IDEA_RULE,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
-import { isKeyRejectionMessage, keyRejectionOf, ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
+import { isKeyRejectionMessage, keyRejectionOf, MonthlyCapReachedError, ModelsNotConfiguredError, policyRefusalOf, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { subscribe } from "../src/core/events.ts";
@@ -2943,6 +2944,32 @@ describe("notes import completion and retry reliability", () => {
 		assert.match(runs[0]!.reason!, /API key was rejected\. Update it in Settings → Providers, then re-extract\.$/);
 	});
 
+	it("a spending limit reached mid-import stops at that chunk and names the reason", async () => {
+		const ledgers = memoryLedgers();
+		const runs: Array<{ label: string; status: string; reason?: string }> = [];
+		let resolved = 0; // extractor engines resolved: 1 for the readiness check, then 1 per chunk
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			onRunFinished: (r) => runs.push(r),
+			engineFor: (role) => {
+				if (role === "auditor") return submitModel("submit_review", NOTES_VERDICT);
+				resolved++;
+				if (resolved >= 3) throw new MonthlyCapReachedError(5, 5.01);
+				return submitModel("submit_findings", NOTES_FINDINGS);
+			},
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), (error) => {
+			assert.ok(error instanceof NotesImportError);
+			assert.equal(error.outcome, "partial");
+			assert.equal(error.message, "You've reached this month's spending limit ($5). Ask your admin to raise it.");
+			assert.ok(policyRefusalOf(error) instanceof MonthlyCapReachedError);
+			return true;
+		});
+		assert.equal(resolved, 3, "the third chunk never starts");
+		assert.equal(ledgers.readNodes().length, 1, "the first chunk's merge stays");
+		assert.deepEqual(runs, [{ label: "reliability.md", status: "error", reason: "You've reached this month's spending limit ($5). Ask your admin to raise it." }]);
+	});
+
 	it("isKeyRejectionMessage tells a refused key from other provider errors", () => {
 		assert.equal(isKeyRejectionMessage(REJECTED.errorMessage), true);
 		assert.equal(isKeyRejectionMessage('403 {"type":"error","error":{"type":"permission_error","message":"nope"}}'), true);
@@ -3164,6 +3191,13 @@ describe("exercise rule", () => {
 		assert.ok(!EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
 		assert.match(EXERCISE_RULE, /never solve/i);
 		assert.ok(!EXERCISE_RULE.includes("topics"));
+	});
+	it("document and notes prompts ask for one idea per proposition under its standard name", () => {
+		assert.ok(DOCUMENT_EXTRACTOR_INSTRUCTIONS.includes(ONE_IDEA_RULE));
+		assert.ok(NOTES_EXTRACTOR_INSTRUCTIONS.includes(ONE_IDEA_RULE));
+		assert.ok(!EXTRACTOR_INSTRUCTIONS.includes(ONE_IDEA_RULE));
+		assert.match(ONE_IDEA_RULE, /textbook/);
+		assert.match(ONE_IDEA_RULE, /reflexivity/);
 	});
 });
 

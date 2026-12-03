@@ -1455,6 +1455,16 @@ describe("prompts name the library", () => {
 		}
 	});
 
+	it("teacher, prober and practice weigh his exams and exercise sheets when choosing what to check", () => {
+		for (const kind of ["teacher", "prober", "practice"] as const) {
+			const instructions = composeInstructions(kind);
+			assert.match(instructions, /exams, past exams or exercise sheets/, `${kind} looks for his exams`);
+			assert.match(instructions, /kind and difficulty/, `${kind} shapes its checks or problems like the exam's tasks`);
+		}
+		assert.match(composeInstructions("teacher"), /an exam's solution, from a solution document or your own, only when he explicitly asks for it/);
+		assert.match(composeInstructions("practice"), /never pose an exam's task itself unless he brings it/);
+	});
+
 	it("the library prompts cite the library tools by their exact names", () => {
 		const names = ["ls", "find", "grep", "read", "search_documents"];
 		const body = fs.readFileSync("src/agent/prompts/shared/30-library.md", "utf-8") + fs.readFileSync("src/agent/prompts/shared/35-documents.md", "utf-8");
