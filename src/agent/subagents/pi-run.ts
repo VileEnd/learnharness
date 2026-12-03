@@ -1,5 +1,5 @@
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, StreamFunction, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { isKeyRejectionMessage, ProviderKeyRejectedError } from "../../core/settings.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
@@ -53,6 +53,47 @@ export interface SubagentRunResult {
 	text: string;
 }
 
+/** A sub-agent's first request writes no message cache (0.96.1). Most runs
+ *  are a single request (extractor, auditor, describer, topicist), and on
+ *  Anthropic a cache write costs 1.25x the input price while nothing ever
+ *  reads it back: the one-off prompt was paying a quarter extra. The system
+ *  prompt and the tools keep pi-ai's breakpoints, since that prefix repeats
+ *  across every run of a role. From the second request on (an assistant
+ *  message exists) pi-ai's default stands, so a run that takes more turns
+ *  caches its history from then. Only the Anthropic Messages wire format is
+ *  touched; undefined leaves the payload as pi-ai built it. */
+export function firstRequestWithoutMessageCache(payload: unknown, model: { api?: string }): unknown {
+	if (model.api !== "anthropic-messages") return undefined;
+	const messages = (payload as { messages?: unknown }).messages;
+	if (!Array.isArray(messages) || messages.some((m) => (m as { role?: unknown }).role === "assistant")) return undefined;
+	const uncached = (block: unknown): unknown => {
+		if (!block || typeof block !== "object" || !("cache_control" in block)) return block;
+		const { cache_control: _dropped, ...rest } = block as Record<string, unknown>;
+		return rest;
+	};
+	return {
+		...(payload as object),
+		messages: messages.map((m) => {
+			const content = (m as { content?: unknown }).content;
+			return Array.isArray(content) ? { ...(m as object), content: content.map(uncached) } : m;
+		}),
+	};
+}
+
+/** The engine's stream with the first-request cache rule in front of any
+ *  payload hook the caller set. */
+function withFirstRequestCacheRule(streamFn: StreamFunction): StreamFunction {
+	return (model, context, options) =>
+		streamFn(model, context, {
+			...options,
+			onPayload: async (payload, m) => {
+				const next = firstRequestWithoutMessageCache(payload, m) ?? payload;
+				const theirs = await options?.onPayload?.(next, m);
+				return theirs ?? (next === payload ? undefined : next);
+			},
+		});
+}
+
 export function subagentEngine(role: ModelRole, override?: PiEngine): PiEngine {
 	// BYOK (owner, 2026-09-22): no factory pins — the override is the only
 	// real path (the runner injects settings-resolved engines); a missed
@@ -77,7 +118,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 			tools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: engine.streamFn,
+		streamFn: withFirstRequestCacheRule(engine.streamFn),
 		prepareRequest: async () => {
 			if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 		},
