@@ -249,6 +249,27 @@ describe("board mode", () => {
 		await b.unmount();
 	});
 
+	it("a stroke id both devices took keeps both strokes, mine renamed; undo takes back the renamed one", async () => {
+		const srv = fakeServer(scene(stroke("s1")));
+		const b = await mount({ boardRefreshKey: 0 });
+		await act(async () => {
+			fire(b.q("canvas-surface")!, "pointerdown", ptr(500, 500));
+			fire(b.q("canvas-surface")!, "pointermove", ptr(530, 530));
+			fire(b.q("canvas-surface")!, "pointerup", ptr(530, 530));
+		});
+		assert.deepEqual(ids(b.scene()), ["s1", "s2"]);
+		// Another device drew its own s2 meanwhile.
+		srv.scene = scene(stroke("s1"), { ...stroke("s2"), points: [[100, 100, 0.5]] } as DrawingObject);
+		srv.rev = 2;
+		await b.rerender({ boardRefreshKey: 1 });
+		assert.deepEqual(ids(b.scene()), ["s1", "s2", "s3"]);
+		assert.deepEqual((b.scene().objects.find((o) => o.id === "s2") as { points: unknown }).points, [[100, 100, 0.5]], "theirs keeps s2");
+		await click(b.q("canvas-undo")!);
+		assert.deepEqual(ids(b.scene()), ["s1", "s2"]);
+		assert.deepEqual((b.scene().objects.find((o) => o.id === "s2") as { points: unknown }).points, [[100, 100, 0.5]]);
+		await b.unmount();
+	});
+
 	it("an AI block carries the provenance look", async () => {
 		fakeServer(scene(text("o1"), aiBlock()));
 		const b = await mount();

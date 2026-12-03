@@ -20,7 +20,7 @@
  * THE BOARD MODE (notes): the persistent canvas of a notes session (draft NOTES_BOARD_ID), usually `embedded` beside
  * the chat: in normal flow, filling its parent, claiming neither Esc, the back gesture, Enter nor dictation. No
  * question, hints, thinking field or Submit; "Check it" hands the selected object (or null) to `onCheck`. The AI
- * writes to the same draft, so a stale-rev 409 is merged (mergeScenes: mine wins a both-edit) and retried once, and
+ * writes to the same draft, so a stale-rev 409 is merged (mergeScenes: mine wins a both-edit; an id both sides created goes to theirs, mine renamed) and retried once, and
  * a `boardRefreshKey` bump (the board-changed event) GETs and merges the server board, never while a stroke is in
  * progress (it lands when the gesture ends, so the stroke is kept). A 409 without a draft means the stored board is
  * unreadable: autosave stops for good (the local mirror keeps the work) and the board says so. The tutor's marks
@@ -242,8 +242,9 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		revRef.current = merged.rev;
 		sceneRef.current = merged.scene;
 		// The history stays: each undo/redo entry is rebased onto the server board, so undo takes back his last
-		// edit and keeps what the AI wrote.
-		engineRef.current?.mergeScene(merged.scene, (entry) => mergeScenes(base, entry, server.scene));
+		// edit and keeps what the AI wrote. The same renames as the merge (ids both sides created), so an undo of a
+		// renamed stroke takes back the renamed one.
+		engineRef.current?.mergeScene(merged.scene, (entry) => mergeScenes(base, entry, server.scene, merged.renames));
 		setScene(merged.scene);
 		dirtyRef.current = merged.save;
 		mirror(merged.scene, merged.rev, merged.save);

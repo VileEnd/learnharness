@@ -8,7 +8,7 @@
  * not "the other device wins" but a three-way merge (`mergeBoardConflict`) that is then saved again. A 409 that
  * carries no draft means the stored board is unreadable (corrupt, or from a newer build): never PUT over it.
  */
-import { mergeScenes, type DrawingScene } from "@/src/core";
+import { mergeRenames, mergeScenes, type DrawingScene } from "@/src/core";
 
 export type ServerDraft = { scene: DrawingScene; rev: number };
 /** The local mirror: `rev` is the server revision the scene was based on;
@@ -40,10 +40,13 @@ export function readConflict(body: unknown): ServerDraft | "unreadable" {
 }
 
 /** The board after the server moved on: mine (the learner's) merged onto the server's draft against the last draft
- *  both shared. `save` says the merge holds something the server does not have yet, so it goes up again. */
-export function mergeBoardConflict(base: DrawingScene, mine: DrawingScene, server: ServerDraft): { scene: DrawingScene; rev: number; save: boolean } {
-	const scene = mergeScenes(base, mine, server.scene);
-	return { scene, rev: server.rev, save: !sameScene(scene, server.scene) };
+ *  both shared. `save` says the merge holds something the server does not have yet, so it goes up again. `renames`
+ *  (mergeRenames) are the ids mine gave up to the server's same-numbered new objects; rebase the undo history with
+ *  the same map so an undo still finds the renamed object. */
+export function mergeBoardConflict(base: DrawingScene, mine: DrawingScene, server: ServerDraft): { scene: DrawingScene; rev: number; save: boolean; renames: Map<string, string> } {
+	const renames = mergeRenames(base, mine, server.scene);
+	const scene = mergeScenes(base, mine, server.scene, renames);
+	return { scene, rev: server.rev, save: !sameScene(scene, server.scene), renames };
 }
 
 function sameScene(a: DrawingScene, b: DrawingScene): boolean {

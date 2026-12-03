@@ -150,3 +150,10 @@ test("pickBoardDraft: merge only when the server moved on past a dirty mirror wi
 	assert.deepEqual(pickBoardDraft(null, mirror(2, true, false))!.base, { version: 1, objects: [] }, "nothing else: an empty board");
 	assert.deepEqual(pickBoardDraft(null, mirror(2))!.base, base);
 });
+
+test("mergeScenes: an id both sides created differently keeps both, mine renamed to the next free number", () => {
+	const stroke = (id: string, x: number): DrawingObject => ({ id, z: 1, type: "stroke", brush: "pen", color: "ink", size: 4, points: [[x, x, 0.5]] });
+	const r = mergeScenes(scene([stroke("s1", 0)]), scene([stroke("s1", 0), stroke("s2", 500)]), scene([stroke("s1", 0), stroke("s2", 100)]));
+	assert.deepEqual(r.objects, [stroke("s1", 0), stroke("s2", 100), stroke("s3", 500)]);
+	assert.deepEqual(ids(mergeScenes(scene([]), scene([box("o1", 1)]), scene([box("o1", 1)]))), ["o1"], "the same new object is not duplicated");
+});

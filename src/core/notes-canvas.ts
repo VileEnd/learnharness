@@ -30,14 +30,44 @@ export function boardSnapshotIdsOfRecord(messages: readonly unknown[]): string[]
 const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Three-way merge of two edits of one board (`mine` = learner, `theirs` = agent) against their common `base`.
- * Per object id: a side that changed or deleted it wins over a side that left it untouched; mine wins a conflict.
- * `dismissed` is the sorted union. Result is ordered by z, then id.
+ * The ids `mine` must give up in a merge: an id absent from `base` that both sides created with different content
+ * (two devices each took the next free `s`/`o` number). Theirs keeps the id; mine's object is renamed to the next
+ * free number of its prefix over the union of the three scenes, so neither stroke is lost. Computed once per merge
+ * and applied to every scene rebased through that merge (the undo/redo history), so the rename is consistent.
  */
-export function mergeScenes(base: DrawingScene, mine: DrawingScene, theirs: DrawingScene): DrawingScene {
+export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: DrawingScene): Map<string, string> {
+	const b = new Set(base.objects.map((o) => o.id));
+	const t = new Map(theirs.objects.map((o) => [o.id, o]));
+	const taken = new Set([...b, ...mine.objects.map((o) => o.id), ...t.keys()]);
+	const renames = new Map<string, string>();
+	for (const o of mine.objects) {
+		if (b.has(o.id) || !t.has(o.id) || same(o, t.get(o.id))) continue;
+		const prefix = /^([a-z]+)\d+$/.exec(o.id)?.[1] ?? (o.type === "stroke" ? "s" : "o");
+		let n = 1;
+		while (taken.has(`${prefix}${n}`)) n++;
+		const id = `${prefix}${n}`;
+		taken.add(id);
+		renames.set(o.id, id);
+	}
+	return renames;
+}
+
+/** `scene` with each renamed id replaced (objects only; the dismissed list holds call ids, not object ids). */
+export function renameObjects(scene: DrawingScene, renames: ReadonlyMap<string, string>): DrawingScene {
+	if (renames.size === 0) return scene;
+	return { ...scene, objects: scene.objects.map((o) => (renames.has(o.id) ? { ...o, id: renames.get(o.id)! } : o)) };
+}
+
+/**
+ * Three-way merge of two edits of one board (`mine` = learner, `theirs` = agent or another device) against their
+ * common `base`. First `mine` gives up the ids both sides created differently (`renames`, mergeRenames by default),
+ * so both objects survive. Then per object id: a side that changed or deleted it wins over a side that left it
+ * untouched; mine wins a conflict. `dismissed` is the sorted union. Result is ordered by z, then id.
+ */
+export function mergeScenes(base: DrawingScene, mine: DrawingScene, theirs: DrawingScene, renames: ReadonlyMap<string, string> = mergeRenames(base, mine, theirs)): DrawingScene {
 	const index = (s: DrawingScene) => new Map(s.objects.map((o) => [o.id, o]));
 	const b = index(base);
-	const m = index(mine);
+	const m = index(renameObjects(mine, renames));
 	const t = index(theirs);
 	const out: DrawingObject[] = [];
 	for (const id of new Set([...b.keys(), ...m.keys(), ...t.keys()])) {
