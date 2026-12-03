@@ -81,6 +81,9 @@
 		},
 		"@typescript-eslint/typescript-estree": {
 			"minimatch": "^11.0.8"
+		},
+		"typed-rest-client": {
+			"qs": "^6.17.1"
 		}
 	},
 	"devDependencies": {
