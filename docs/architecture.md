@@ -469,6 +469,18 @@ Practice turns the graph into problem sets the learner reasons through out loud.
 
 ---
 
+## 7b. Notes — a learner-led canvas session (2026-12-03)
+
+Notes is a third chat kind (`ChatRecord.kind === "notes"`, `isNotesKind` in `src/core/notes-canvas.ts`) next to teach and practice. The main pane is one persistent canvas, the board, with the chat beside it; spec: `docs/superpowers/specs/2026-12-02-notes-canvas-design.md`.
+
+- **The board is a draft, not a message.** It is the scene at `drafts/board.json` (`NOTES_BOARD_ID`), saved by the browser like any canvas draft. The record stays the source of truth for what the AI was told; the draft is the learner's page.
+- **Quiet until asked.** No model call runs while the learner writes. A turn starts only from a chat message or "Check it". A send attaches a snapshot of the board as an attachment ref with `board: true`; the prompt and `toLlmMessages` read it like any drawing.
+- **The AI only adds.** `canvas_write` (`src/agent/tools/canvas-write.ts`, at most `MAX_CANVAS_WRITE_BLOCKS` blocks) places blocks marked `by: "ai"` through `placeBlocks`, then merges them into the draft with `mergeScenes` (three-way, so concurrent learner edits survive; the learner's own objects are never changed by a tool) and emits `board-changed`. `annotate` on a board snapshot writes teacher-ink notes beside the spot; the learner can dismiss one (`dismissed`), and the dismissal persists.
+- **No graph writes.** `writesGraph(kind)` is false for notes: no extraction, no coverage, nothing reaches the knowledge graph or the learner model.
+- **No auto-continuation.** A notes turn ends when the model stops; the continuation nudges of teach/practice do not run. One send at a time in the UI.
+- **Push.** `board-changed {chatId}` only notifies; the open canvas refetches the draft and merges.
+- **Mutation tests.** The board merge, block placement and note filter are covered by Stryker (`npm run test:mutation`, on demand, not a CI gate).
+
 ## 8. Process boundaries (the machine room)
 
 ```mermaid

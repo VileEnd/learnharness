@@ -18,6 +18,7 @@ npm run build          # standalone output
 npm test               # full suite: node:test via tsx, deterministic (no LLM, no network)
 npm run typecheck      # tsc --noEmit
 npm run lint           # eslint; its only job is the import law (see below)
+npm run test:mutation  # Stryker on the notes board merge/placement/filter; on demand, slow, not a gate
 
 # single test file / single test
 NODE_ENV=test npx tsx --import ./tests/setup.ts --test tests/chat-flow.test.ts
@@ -68,6 +69,7 @@ src/store     STORE   fs adapters implementing core ports; the only code touchin
 ### Key runtime mechanisms
 
 - **Turn pipeline** (`handleChatRequest`): one turn per chat (`turn-liveness.ts`; a concurrent POST gets 409 and the client retries). The record is persisted write-ahead before streaming. Agents are stateless and rebuilt per turn from the persisted record (`toLlmMessages` in `src/core/native-messages.ts` turns the record into pi messages; `src/server/pi/` streams pi events as SSE). The first `probe_done` part in a transcript switches the prober to the teacher.
+- **Notes sessions** (`ChatRecord.kind === "notes"`, `src/core/notes-canvas.ts`): a persistent canvas (the board draft `drafts/board.json`) with a chat beside it. The AI is quiet until asked; a send attaches a board snapshot (attachment ref `board: true`), `canvas_write` adds blocks marked `by: "ai"` (merged, never overwriting the learner's), `annotate` notes can be dismissed, and `board-changed` tells the open canvas to refetch. `writesGraph(kind)` is false: no extraction, nothing enters the graph. No auto-continuation for notes.
 - **Client-side question tools**: `quiz`/`ask_user_question` have no server `execute`. The browser grades via `core/question-core` and returns the result as the tool output. Option shuffling is seeded by toolCallId.
 - **Plan tree**: authored once via `plan_init` (a mermaid subset, parsed deterministically). Statuses are derived from tagged quiz calls and never mutated.
 - **Ack-and-steer jobs**: `research`/`demo`/`visual` return an immediate ack. Demo verification launches a system Chrome/Chromium via puppeteer-core (`CHROME_PATH`; the image installs Chromium). A background runner finishes and builds a steer message, and the wake pipeline (`src/server/jobs.ts`) delivers it exactly once as a server-side turn (deterministic `steer_<jobId>` ids).
