@@ -9,7 +9,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, before, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
-import { annotationsOf, boardSnapshotIdsOfRecord, drawingIdsOfRecord, resolveTargetRect, type DrawingObject, type DrawingScene } from "../src/core";
+import { annotationsOf, boardSnapshotIdsOfRecord, drawingIdsOfRecord, resolveTargetRect, sceneBoundingBox, type DrawingObject, type DrawingScene } from "../src/core";
 import { patchObject } from "../components/canvas/object-edit.ts";
 import { pickBoardDraft } from "../components/canvas/draft.ts";
 
@@ -322,6 +322,59 @@ describe("notesMarksOf (Review Focus 2)", () => {
 		await settle();
 		assert.deepEqual(srv.scene.dismissed, ["call_b"], "saved");
 		await b.unmount();
+	});
+});
+
+describe("notesMarksOf: same-object rules and boxes", () => {
+	const mark = (target: object) => ({ kind: "circle", target });
+	/** One snapshot holding `marked`, one circle on it; the live board holds `live`. Returns the marks kept. */
+	const kept = (marked: DrawingObject, live: DrawingObject | null, target: object, board?: Partial<DrawingScene>) => {
+		const record = [snapshot(D1), ...annotate("c1", D1, [mark(target)])];
+		const out = notesMarksOf(record, { ...scene(...(live ? [live] : [])), ...board }, new Map([[D1, scene(marked)]]));
+		return out.length === 0 ? 0 : out[0]!.marks.length;
+	};
+	const shape = (x1: number, extra: Partial<DrawingObject> = {}): DrawingObject => ({ id: "h1", z: 1, type: "shape", shape: "line", color: "ink", strokeWidth: 2, x1, y1: 0, x2: 50, y2: 50, ...extra }) as DrawingObject;
+	const table = (cell: string, x = 0): DrawingObject => ({ id: "t1", z: 1, type: "table", x, y: 0, w: 100, h: 50, cells: [[cell]] });
+	const image = (assetId: string, x = 0): DrawingObject => ({ id: "i1", z: 1, type: "image", x, y: 0, w: 100, h: 50, assetId });
+
+	it("a shape, table, image or text keeps its mark when it is the same content, moved or not", () => {
+		assert.equal(kept(shape(0), shape(0), { object: "h1" }), 1);
+		assert.equal(kept(table("a"), table("a", 300), { object: "t1" }), 1, "a moved table");
+		assert.equal(kept(image("a1"), image("a1", 300), { object: "i1" }), 1, "a moved image");
+		assert.equal(kept(text("o1"), text("o1", 300), { object: "o1" }), 1, "a moved text");
+	});
+	it("an object with the same id but other geometry or content loses its mark", () => {
+		assert.equal(kept(shape(0), shape(7), { object: "h1" }), 0);
+		assert.equal(kept(shape(0), shape(0, { shape: "rect" } as Partial<DrawingObject>), { object: "h1" }), 0);
+		assert.equal(kept(table("a"), table("b"), { object: "t1" }), 0);
+		assert.equal(kept(image("a1"), image("a2"), { object: "i1" }), 0);
+		assert.equal(kept(text("o1"), text("o1", 0, 0, { source: "changed" } as Partial<DrawingObject>), { object: "o1" }), 0);
+		assert.equal(kept(text("o1"), { ...shape(0), id: "o1" }, { object: "o1" }), 0, "another type under the id");
+	});
+	it("a stroke target that names a non-stroke object, or nothing, or a missing id, drops", () => {
+		assert.equal(kept(text("o1"), text("o1"), { stroke: "o1" }), 0, "a text is not a stroke");
+		assert.equal(kept(text("o1"), text("o1"), {}), 0);
+		assert.equal(kept(text("o1"), null, { object: "o1" }), 0, "gone from the board");
+		assert.equal(kept(text("o1"), text("o1"), { object: "o2" }), 0, "never in the snapshot");
+	});
+	it("an arrow is kept only when both ends are the marked objects", () => {
+		const snap = scene(text("o1"), text("o2", 300));
+		const arrow = [snapshot(D1), ...annotate("c1", D1, [{ kind: "arrow", from: { object: "o1" }, to: { object: "o2" } }])];
+		const run = (board: DrawingScene) => notesMarksOf(arrow, board, new Map([[D1, snap]]));
+		assert.equal(run(scene(text("o1"), text("o2", 300)))[0]?.marks.length, 1);
+		assert.deepEqual(run(scene(text("o1"))), []);
+		assert.deepEqual(run(scene(text("o2", 300))), []);
+	});
+	it("the box is the live board's bounding box; an unmeasurable board falls back to 256 square", () => {
+		const record = [snapshot(D1), ...annotate("c1", D1, [mark({ object: "o1" })])];
+		const live = scene(text("o1", 10, 20));
+		const out = notesMarksOf(record, live, new Map([[D1, scene(text("o1"))]]));
+		assert.deepEqual(out[0]!.box, sceneBoundingBox(live));
+		assert.equal(out[0]!.scene, live);
+		const bare = { ...stroke("s1"), points: [] } as DrawingObject;
+		const rec2 = [snapshot(D1), ...annotate("c2", D1, [{ kind: "circle", target: { stroke: "s1" } }])];
+		const out2 = notesMarksOf(rec2, scene(bare), new Map([[D1, scene(bare)]]));
+		assert.deepEqual(out2[0]!.box, { x: 0, y: 0, w: 256, h: 256 });
 	});
 });
 

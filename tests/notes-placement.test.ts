@@ -80,3 +80,49 @@ test("deterministic", () => {
 	const input: CanvasWriteInput["blocks"] = [{ type: "text", source: "a" }, { type: "table", cells: [["x"]] }];
 	assert.deepEqual(placeBlocks(s, input, ids), placeBlocks(s, input, ids));
 });
+
+test("problems: exact messages, 1-based block numbers, the limit is inclusive", () => {
+	const s = scene(text("o1", 0, 0));
+	assert.deepEqual(canvasWriteProblems({ blocks: [] }, s), ["blocks is empty: give at least 1 block"]);
+	assert.deepEqual(canvasWriteProblems({} as CanvasWriteInput, s), ["blocks is empty: give at least 1 block"]);
+	const six: CanvasWriteInput = { blocks: Array.from({ length: 6 }, () => ({ type: "text" as const, source: "x" })) };
+	assert.deepEqual(canvasWriteProblems(six, s), []);
+	assert.deepEqual(canvasWriteProblems({ blocks: [{ type: "text", source: "x" }, { type: "table", cells: [] }, { type: "latex", source: "" }, { type: "text", source: "x", near: { object: "zz" } }] }, s), [
+		"block 2: a table needs cells",
+		"block 3: a latex block needs a source",
+		"block 4: zz is not on the board",
+	]);
+	assert.deepEqual(canvasWriteProblems({ blocks: [{ type: "table", cells: [["a"]] }, { type: "markdown", source: 5 as unknown as string }] }, s), ["block 2: a markdown block needs a source"]);
+	assert.deepEqual(canvasWriteProblems({ blocks: Array.from({ length: 7 }, () => ({ type: "text" as const, source: "x" })) }, s), ["too many blocks (7): at most 6 per call"]);
+});
+
+test("placed objects carry their content; missing content becomes empty", () => {
+	const [t, m, tb, bare, bareText] = placeBlocks(scene(), [{ type: "text", source: "t" }, { type: "latex", source: "x^2" }, { type: "table", cells: [["a", "b"]] }, { type: "table" }, { type: "markdown" }], ids);
+	assert.deepEqual([t!.type, (t as { source: string }).source], ["text", "t"]);
+	assert.deepEqual([m!.type, (m as { source: string }).source], ["latex", "x^2"]);
+	assert.deepEqual([tb!.type, (tb as { cells: string[][] }).cells], ["table", [["a", "b"]]]);
+	assert.deepEqual([bare!.type, (bare as { cells: string[][] }).cells, box(bare!).h], ["table", [], 24]);
+	assert.deepEqual([bareText!.type, (bareText as { source: string }).source, box(bareText!).h], ["markdown", "", 52]);
+});
+
+test("a collision moves the block down by the hit box's height plus the gap", () => {
+	const s = scene(text("o1", 0, 0), text("o2", 132, 0));
+	const [b] = placeBlocks(s, [{ type: "text", source: "x", near: { object: "o1" } }], ids);
+	assert.deepEqual([box(b!).x, box(b!).y], [132, 82]);
+});
+
+test("boxes that only touch the block do not collide", () => {
+	const touch = [text("l", 32, 0), text("r", 492, 0), text("t", 132, -50), text("u", 132, 52)];
+	const s = scene(text("o1", 0, 0), ...touch);
+	const [b] = placeBlocks(s, [{ type: "text", source: "x", near: { object: "o1" } }], ids);
+	assert.deepEqual([box(b!).x, box(b!).y], [132, 0]);
+});
+
+test("near a shape anchors on its endpoints; an empty stroke is no anchor and no obstacle", () => {
+	const shape: DrawingObject = { id: "h1", z: 1, type: "shape", shape: "line", color: "#000", strokeWidth: 2, x1: 50, y1: 80, x2: 10, y2: 20 };
+	const [b] = placeBlocks(scene(shape), [{ type: "text", source: "x", near: { object: "h1" }, side: "right" }], ids);
+	assert.deepEqual([box(b!).x, box(b!).y], [82, 20]);
+	const empty: DrawingObject = { id: "e1", z: 1, type: "stroke", brush: "pen", color: "#000", size: 2, points: [] };
+	const [c] = placeBlocks(scene(empty, text("o1", 5, 5)), [{ type: "text", source: "x", near: { stroke: "e1" } }, { type: "text", source: "y" }], ids);
+	assert.deepEqual([box(c!).x, box(c!).y], [5, 87], "no anchor: below the others");
+});

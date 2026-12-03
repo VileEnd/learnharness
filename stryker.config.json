@@ -1,0 +1,17 @@
+{
+	"$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+	"testRunner": "command",
+	"commandRunner": {
+		"command": "NODE_ENV=test npx tsx --import ./tests/setup.ts --test tests/notes-board-core.test.ts tests/notes-placement.test.ts tests/notes-board.test.tsx"
+	},
+	"mutate": [
+		"src/core/notes-canvas.ts",
+		"components/notes/board-ink.ts",
+		"components/canvas/draft.ts:41-70"
+	],
+	"tempDirName": ".stryker-tmp",
+	"inPlace": false,
+	"thresholds": { "high": 90, "low": 85, "break": 85 },
+	"reporters": ["clear-text", "progress"],
+	"coverageAnalysis": "off"
+}
