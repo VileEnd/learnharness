@@ -410,9 +410,17 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		return work().catch((err: unknown) => {
 			const completion = failureOf(err);
 			// Side-channel law: the learner hears about a failed background import by push.
-			void Promise.resolve(deps.notify({ kind: "extraction", label, status: "error", reason: keyRejectionOf(err)?.forExtraction() })).catch(() => {});
+			void Promise.resolve(deps.notify({ kind: "extraction", label, status: "error", reason: pushReason(err) })).catch(() => {});
 			return completion;
 		});
+	}
+
+	/** Why a background import failed, for its push (undefined = "could not finish"). Only a
+	 *  failed extraction has something to re-extract; a rejection before it (describe, tagging) does not. */
+	function pushReason(err: unknown): string | undefined {
+		const rejection = keyRejectionOf(err);
+		if (!rejection) return undefined;
+		return err instanceof NotesImportError ? rejection.forExtraction() : rejection.message;
 	}
 
 	function failureOf(err: unknown): ImportCompletion {
