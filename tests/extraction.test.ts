@@ -3044,12 +3044,21 @@ describe("notes import completion and retry reliability", () => {
 		it("a chat batch that merges nothing does not touch the layout", async () => {
 			const { graphStore, counter } = counted();
 			const { chatId } = fixtureChat();
+			graphStore.appendNode({
+				id: "n_existing", name: "Derivative", statement: "Derivatives measure rates of change",
+				aliases: [], createdAt: "2026-08-01T00:00:00.000Z", provenance: [],
+			});
 			const pipeline = createExtractionPipeline({
 				chatStore, graphStore,
-				extractor: submitModel("submit_findings", { propositions: [], chains: [] }),
-				auditor: submitModel("submit_review", { links: [] }),
+				extractor: submitModel("submit_findings", { propositions: [{ ...FINDINGS.propositions[0]!, id: "p1" }], chains: [] }),
+				auditor: submitModel("submit_review", { links: [{ id: "p1", linkTo: "n_existing" }] }),
 			});
-			await pipeline.runExtraction(chatId);
+			const stats = await pipeline.runExtraction(chatId);
+			assert.deepEqual(stats, { nodes: 0, chains: 0 });
+			assert.ok(
+				graphStore.readNodes().some((n) => n.id === "n_existing" && n.provenance.some((pt) => pt.chatId === chatId)),
+				"the merge ran: the link appended provenance",
+			);
 			assert.equal(counter.writes, 0);
 		});
 	});
