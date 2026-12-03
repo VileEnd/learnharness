@@ -77,7 +77,8 @@ export function runMetrics(i: {
 	chains: RigChain[];
 	runSource: string;
 	sections: string[];
-	anchors: Record<string, string>;
+	/** Anchor name -> the ids of every node with that name (duplicates happen). */
+	anchors: Record<string, string[]>;
 	costUsd: number | null;
 	tokens: RunTokens;
 }): RunMetrics {
@@ -98,7 +99,7 @@ export function runMetrics(i: {
 		bundled: fresh.map((n) => n.name).filter(bundledName),
 		taskNamed: fresh.map((n) => n.name).filter(taskShapedName),
 		chains: i.chains.filter((c) => c.provenance.some(mine)).length,
-		anchorHits: Object.fromEntries(Object.entries(i.anchors).map(([name, id]) => [name, ids.has(id)])),
+		anchorHits: Object.fromEntries(Object.entries(i.anchors).map(([name, anchorIds]) => [name, anchorIds.some((id) => ids.has(id))])),
 		costUsd: i.costUsd,
 		tokens: i.tokens,
 	};

@@ -21,6 +21,7 @@ import {
 
 import { relayFetch } from "../scripts/extraction-rig/relay-fetch.ts";
 import { loadRigEnv, parseCases } from "../scripts/extraction-rig/config.ts";
+import { buildStretch, resolveAnchors } from "../scripts/extraction-rig/stretch.ts";
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -52,14 +53,15 @@ describe("extraction rig: one run's metrics", () => {
 			{ id: "n3", name: "Gamma", provenance: [{ chatId: "other" }] },
 			{ id: "n4", name: "Delta", provenance: [{ chatId: "rs", section: "s4" }] },
 		];
-		const m = runMetrics({ nodes, chains: [], runSource: "rs", sections: ["s3", "s4", "s5"], anchors: { A: "n2" }, costUsd: 0.05, tokens });
+		const m = runMetrics({ nodes, chains: [], runSource: "rs", sections: ["s3", "s4", "s5"], anchors: { A: ["n2"], B: ["n3", "n4"] }, costUsd: 0.05, tokens });
 		assert.equal(m.concepts, 3);
 		assert.equal(m.new, 2);
 		assert.equal(m.linked, 1);
 		assert.equal(m.linkRate, 1 / 3);
 		assert.equal(m.sectionsHit, 2);
 		assert.deepEqual(m.emptySections, ["s5"]);
-		assert.deepEqual(m.anchorHits, { A: true });
+		// B names two duplicate concepts: a link to either one is a hit.
+		assert.deepEqual(m.anchorHits, { A: true, B: true });
 	});
 });
 
@@ -157,5 +159,43 @@ describe("extraction rig: config and cases", () => {
 		assert.throws(() => loadRigEnv(file), /RIG_CONTAINER.*rig\.env/);
 		fs.writeFileSync(file, "# the rig\nRIG_SSH=user@host\nRIG_CONTAINER=app-1\n");
 		assert.deepEqual(loadRigEnv(file), { ssh: "user@host", container: "app-1", dataDir: "/data/data", budgetUsd: 3 });
+	});
+});
+
+describe("extraction rig: a case's stretch and anchors", () => {
+	const markdown = '---\ntitle: "T"\n---\n# A\nalpha text\n# B\nbeta text\n# C\ngamma text\n';
+	const at = (heading: string, next?: string) => ({ start: markdown.indexOf(heading), end: next ? markdown.indexOf(next) : markdown.length });
+	const sections = [
+		{ id: "s1", headingPath: ["A"], ...at("# A", "# B") },
+		{ id: "s2", headingPath: ["B"], ...at("# B", "# C") },
+		{ id: "s3", headingPath: ["C"], ...at("# C") },
+	];
+	const original = (id: string) => {
+		const sec = sections.find((x) => x.id === id)!;
+		return markdown.slice(sec.start, sec.end);
+	};
+
+	it("takes the whole body without front matter, offsets shifted like the document service", () => {
+		const st = buildStretch(markdown, { sections });
+		assert.equal(st.text, "# A\nalpha text\n# B\nbeta text\n# C\ngamma text\n");
+		for (const sec of st.sections) assert.equal(st.text.slice(sec.start, sec.end), original(sec.id));
+	});
+
+	it("joins picked sections in document order with rebased offsets", () => {
+		const st = buildStretch(markdown, { sections }, ["s3", "s1"]);
+		assert.deepEqual(st.sections.map((x) => x.id), ["s1", "s3"]);
+		assert.equal(st.text, `${original("s1")}\n\n${original("s3")}`);
+		for (const sec of st.sections) assert.equal(st.text.slice(sec.start, sec.end), original(sec.id));
+		assert.throws(() => buildStretch(markdown, { sections }, ["s9"]), /unknown section s9/);
+	});
+
+	it("resolves an anchor to every node with that name, or stops when there is none", () => {
+		const nodes = [
+			{ id: "n1", name: "FIRST-Menge", provenance: [] },
+			{ id: "n2", name: "Dominator", provenance: [] },
+			{ id: "n3", name: "Dominator", provenance: [] },
+		];
+		assert.deepEqual(resolveAnchors(nodes, ["FIRST-Menge", "Dominator"]), { "FIRST-Menge": ["n1"], Dominator: ["n2", "n3"] });
+		assert.throws(() => resolveAnchors(nodes, ["FOLLOW-Menge"]), /anchor "FOLLOW-Menge": /);
 	});
 });
