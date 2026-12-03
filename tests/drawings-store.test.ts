@@ -51,6 +51,12 @@ it("stale draft write is refused with the current draft", () => {
 	if (!r.ok) assert.deepEqual(r.current, { scene: scene(), rev: 1 });
 });
 
+it("writeDraft refuses a scene it could not read back (duplicate ids) and keeps the stored draft", () => {
+	const dup = { version: 1, objects: [...scene().objects, ...scene(2).objects] } as DrawingScene;
+	assert.throws(() => drawingStore.writeDraft("chat_a", "call_1", dup, 1), /invalid scene/);
+	assert.deepEqual(drawingStore.readDraft("chat_a", "call_1"), { scene: scene(), rev: 1 });
+});
+
 it("transcript round-trips", () => {
 	const { drawingId } = drawingStore.saveSubmission("chat_a", scene(), png);
 	assert.equal(drawingStore.readTranscript("chat_a", drawingId), null);

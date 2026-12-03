@@ -48,15 +48,29 @@ export function canvasWriteTool(ctx: NotesToolContext): AgentTool<typeof canvasW
 		execute: async (toolCallId, input: Static<typeof canvasWriteInputSchema>) => {
 			const blocks = (input as CanvasWriteInput).blocks;
 			const suffix = toolCallId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
-			const newId = (i: number) => `ai_${suffix}_${i}`;
 			for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
 				const draft = ctx.drawingStore.readDraft(ctx.chatId, NOTES_BOARD_ID);
 				const scene: DrawingScene = draft?.scene ?? { version: 1, objects: [] };
 				const problems = canvasWriteProblems({ blocks }, scene);
 				if (problems.length > 0) return invalidInputResult("canvas_write", problems);
+				// `ai_<call>_<n>`, skipping any id already on the board (a call id that repeats, or none at all).
+				const used = new Set(scene.objects.map((o) => o.id));
+				let n = 0;
+				const newId = () => {
+					while (used.has(`ai_${suffix}_${n}`)) n++;
+					const id = `ai_${suffix}_${n}`;
+					used.add(id);
+					return id;
+				};
 				const added = placeBlocks(scene, blocks, newId);
 				const next: DrawingScene = { ...scene, objects: [...scene.objects, ...added] };
-				const w = ctx.drawingStore.writeDraft(ctx.chatId, NOTES_BOARD_ID, next, draft?.rev ?? 0);
+				let w: ReturnType<NotesToolContext["drawingStore"]["writeDraft"]>;
+				try {
+					w = ctx.drawingStore.writeDraft(ctx.chatId, NOTES_BOARD_ID, next, draft?.rev ?? 0);
+				} catch (e) {
+					// The store refuses a board it could not read back (too many objects, say): nothing was written.
+					return { content: [{ type: "text", text: `Nothing was written: ${e instanceof Error ? e.message : String(e)}.` }], isError: true, details: null };
+				}
 				if (!w.ok) {
 					if (w.current === null) {
 						return { content: [{ type: "text", text: "The canvas could not be read, so nothing was written." }], isError: true, details: null };

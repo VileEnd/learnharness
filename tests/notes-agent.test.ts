@@ -56,6 +56,15 @@ test("canvas_write at rev 3 writes rev 4 and keeps earlier objects", async () =>
 	assert.equal(draft.scene.objects.length, 5);
 });
 
+test("canvas_write with an empty toolCallId twice gives unique ids and a readable board", async () => {
+	const { chatId, ctx } = setup();
+	await run(canvasWriteTool(ctx), "", { blocks: [{ type: "text", source: "a" }, { type: "text", source: "b" }] });
+	const r = await run(canvasWriteTool(ctx), "", { blocks: [{ type: "text", source: "c" }] });
+	assert.notEqual(r.isError, true);
+	const draft = drawingStore.readDraft(chatId, NOTES_BOARD_ID)!;
+	assert.deepEqual(draft.scene.objects.map((o) => o.id), ["ai__0", "ai__1", "ai__2"]);
+});
+
 test("canvas_write with a bad anchor is invalid input and leaves the board alone", async () => {
 	const { chatId, ctx, changed } = setup();
 	const r = await run(canvasWriteTool(ctx), "call_zzzzzzzz", { blocks: [{ type: "text", source: "x", near: { object: "nope" } }] });
