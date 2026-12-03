@@ -15,8 +15,29 @@ export function cssColorToHex(css: string): string {
 		.join("")}`;
 }
 
-/** The theme token `--name` as #rrggbb. */
-export function tokenHex(cssVar: string): string {
-	const value = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
-	return value ? cssColorToHex(value) : "#888888";
+/** A cached token resolver: each CSS variable is converted once per theme
+ *  (the canvas round trip is the slow part, and the graph asks for the same
+ *  few tokens once per node). The theme is the variable's own value: a theme
+ *  change changes the value, which misses the cache and converts afresh.
+ *  Exported for tests; the app uses `tokenHex`. */
+export function createTokenHex(
+	readVar: (cssVar: string) => string,
+	toHex: (css: string) => string,
+): (cssVar: string) => string {
+	const cache = new Map<string, { value: string; hex: string }>();
+	return (cssVar) => {
+		const value = readVar(cssVar).trim();
+		if (!value) return "#888888";
+		const hit = cache.get(cssVar);
+		if (hit && hit.value === value) return hit.hex;
+		const hex = toHex(value);
+		cache.set(cssVar, { value, hex });
+		return hex;
+	};
 }
+
+/** The theme token `--name` as #rrggbb. */
+export const tokenHex = createTokenHex(
+	(cssVar) => getComputedStyle(document.documentElement).getPropertyValue(cssVar),
+	cssColorToHex,
+);
