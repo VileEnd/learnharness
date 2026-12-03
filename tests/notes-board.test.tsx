@@ -407,7 +407,9 @@ describe("board mode", () => {
 		const ai = b.q("canvas-object-ai_x_0")!;
 		assert.equal(ai.querySelector('[data-testid="canvas-object-ai"]')?.textContent, "AI");
 		assert.doesNotMatch(ai.textContent ?? "", /ai_x_0/);
-		assert.match(ai.className, /border-l-3 border-l-\(--lh-accent\)(\s|$)/);
+		assert.match(ai.className, /(^|\s)border-l-3(\s|$)/);
+		assert.match(ai.getAttribute("style") ?? "", /border-left-color:\s*var\(--lh-accent\)/);
+		assert.doesNotMatch(b.q("canvas-object-o1")!.getAttribute("style") ?? "", /border-left-color/);
 		assert.equal(b.q("canvas-object-o1")!.querySelector('[data-testid="canvas-object-ai"]'), null);
 		assert.match(b.q("canvas-object-o1")!.textContent ?? "", /o1/);
 		await b.unmount();

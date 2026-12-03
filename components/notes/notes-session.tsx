@@ -149,8 +149,10 @@ export function NotesLayout({ board, chat, wroteCanvas, error, onDismissError }:
 			className={cn(
 				// The active tab's underline sits over the tablist's own line (-mb-px), 3 px and in full ink.
 				"-mb-px flex-1 cursor-pointer border-b-[3px] py-2 font-ui text-sm transition-colors",
-				tab === id ? "border-foreground font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+				tab === id ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
 			)}
+			// Inline: the global `* { border-color }` rule in globals.css is unlayered and beats border-color classes.
+			style={{ borderBottomColor: tab === id ? "var(--color-foreground)" : "transparent" }}
 		>
 			{label}
 		</button>

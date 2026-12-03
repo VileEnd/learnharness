@@ -377,7 +377,10 @@ describe("the notes page", () => {
 		assert.deepEqual([...tabs.querySelectorAll('[role="tab"]')].map((b) => b.textContent), ["Canvas", "Chat"]);
 		assert.ok(!page.q("notes-board")!.hasAttribute("hidden"), "the Canvas tab first");
 		assert.ok(page.q("notes-chat")!.hasAttribute("hidden"));
+		const underline = (id: string) => /border-bottom-color:\s*var\(--color-foreground\)/.test(page.q(id)!.getAttribute("style") ?? "");
+		assert.deepEqual([underline("notes-tab-canvas"), underline("notes-tab-chat")], [true, false], "the active tab is underlined in full ink");
 		await click(page.q("notes-tab-chat")!);
+		assert.deepEqual([underline("notes-tab-canvas"), underline("notes-tab-chat")], [false, true]);
 		assert.ok(page.q("notes-board")!.hasAttribute("hidden"));
 		assert.ok(!page.q("notes-chat")!.hasAttribute("hidden"));
 		await click(page.q("notes-show-on-canvas")!);

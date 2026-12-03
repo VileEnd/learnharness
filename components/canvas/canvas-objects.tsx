@@ -112,8 +112,10 @@ function ObjectBox({ chatId, scene, object: o, view, interactive, selected, onSe
 				e.stopPropagation();
 				onSelect(o.id);
 			}}
-			className={cn("absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border bg-card text-card-foreground shadow-sm", interactive ? "pointer-events-auto" : "pointer-events-none", selected ? "border-primary ring-1 ring-primary/40" : "border-border", o.by === "ai" && "border-l-3 border-l-(--lh-accent)")}
-			style={{ width: box.w, height: box.h, transform: `translate(${box.x * view.zoom + view.x}px, ${box.y * view.zoom + view.y}px) scale(${view.zoom})` }}
+			className={cn("absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border bg-card text-card-foreground shadow-sm", interactive ? "pointer-events-auto" : "pointer-events-none", selected ? "border-primary ring-1 ring-primary/40" : "border-border", o.by === "ai" && "border-l-3")}
+			// The accent edge is inline: the global `* { border-color }` rule in globals.css is unlayered, so it beats
+			// any border-color utility class.
+			style={{ width: box.w, height: box.h, transform: `translate(${box.x * view.zoom + view.x}px, ${box.y * view.zoom + view.y}px) scale(${view.zoom})`, ...(o.by === "ai" ? { borderLeftColor: "var(--lh-accent)" } : {}) }}
 		>
 			<div className={cn("flex shrink-0 cursor-move items-center gap-1 border-b px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground", o.by === "ai" ? "bg-(--lh-accent)/5" : "bg-muted/60")} onPointerDown={begin("move")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
 				{/* An AI block shows who wrote it; its generated id (ai_xxxxxxxx_0) means nothing to the learner. */}
