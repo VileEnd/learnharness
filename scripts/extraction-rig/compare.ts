@@ -14,7 +14,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CACHE, SNAPSHOT, loadCases, loadRigEnv } from "./config.ts";
-import { renderReport, summarize, type CaseSummary, type RunMetrics } from "./metrics.ts";
+import { failedRun, renderReport, summarize, type CaseSummary, type RunMetrics } from "./metrics.ts";
 import { pull } from "./pull.ts";
 import { buildStretch } from "./stretch.ts";
 
@@ -34,6 +34,46 @@ export function estimateUsd(chunkTokens: number[], runs: number, refs: number, p
 	return perRun * runs * refs;
 }
 
+export interface Job {
+	case: string;
+	ref: string;
+	run: number;
+}
+
+/** First checks every case on every ref (no model calls) and stops before any
+ *  spend when one fails, naming each failure; then runs the jobs in order
+ *  until the spend reaches the budget, counting the jobs it skipped. A failed
+ *  run's cost counts like any other. */
+export async function runJobs(o: {
+	jobs: Job[];
+	budgetUsd: number;
+	check: (job: Job) => Promise<string | null>;
+	run: (job: Job) => Promise<RunMetrics>;
+	onResult?: (job: Job, metrics: RunMetrics, totalUsd: number) => void;
+}): Promise<{ results: { job: Job; metrics: RunMetrics }[]; skipped: number; totalUsd: number }> {
+	const pairs = [...new Map(o.jobs.map((j) => [`${j.case}\u0000${j.ref}`, j])).values()];
+	const problems: string[] = [];
+	for (const job of pairs) {
+		const problem = await o.check(job);
+		if (problem !== null) problems.push(`${job.case} on ${job.ref}: ${problem}`);
+	}
+	if (problems.length > 0) throw new Error(`rig: stopped before any run:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+	const results: { job: Job; metrics: RunMetrics }[] = [];
+	let totalUsd = 0;
+	let skipped = 0;
+	for (const job of o.jobs) {
+		if (totalUsd >= o.budgetUsd) {
+			skipped++;
+			continue;
+		}
+		const metrics = await o.run(job);
+		totalUsd += metrics.costUsd ?? 0;
+		results.push({ job, metrics });
+		o.onResult?.(job, metrics, totalUsd);
+	}
+	return { results, skipped, totalUsd };
+}
+
 function option(name: string): string | undefined {
 	const i = process.argv.indexOf(`--${name}`);
 	return i >= 0 ? process.argv[i + 1] : undefined;
@@ -47,26 +87,6 @@ function worktreeFor(ref: string): { dir: string; label: string } {
 	const modules = path.join(dir, "node_modules");
 	if (!fs.existsSync(modules)) fs.symlinkSync(path.join(RIG_ROOT, "node_modules"), modules);
 	return { dir, label: `${ref} (${sha.slice(0, 7)})` };
-}
-
-function failedRun(error: string): RunMetrics {
-	return {
-		concepts: 0,
-		new: 0,
-		linked: 0,
-		twinLinked: 0,
-		linkRate: null,
-		sectionsHit: 0,
-		sectionsTotal: 0,
-		emptySections: [],
-		bundled: [],
-		taskNamed: [],
-		chains: 0,
-		anchorHits: {},
-		costUsd: null,
-		tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		error,
-	};
 }
 
 function runChild(args: string[], log: string): Promise<number> {
@@ -126,32 +146,32 @@ async function compare(): Promise<void> {
 		{ key: "candidate", ...worktreeFor(candidateRef) },
 	];
 	const runDir = path.join(CACHE, "runs", new Date().toISOString().replace(/[:.]/g, "-"));
-	const results: { case: string; ref: string; run: number; metrics: RunMetrics }[] = [];
-	let total = 0;
-	let skipped = 0;
-	for (const c of cases) {
-		fs.mkdirSync(path.join(runDir, c.name), { recursive: true });
-		for (let i = 1; i <= runs; i++) {
-			for (const side of sides) {
-				if (total >= env.budgetUsd) {
-					skipped++;
-					continue;
-				}
-				const out = path.join(runDir, c.name, `${side.key}-${i}.json`);
-				const log = path.join(runDir, c.name, `${side.key}-${i}.log`);
-				const code = await runChild(["--worktree", side.dir, "--case", c.name, "--run", String(i), "--out", out], log);
-				const metrics: RunMetrics = fs.existsSync(out)
-					? (JSON.parse(fs.readFileSync(out, "utf8")) as RunMetrics)
-					: failedRun(`run exited ${code}: ${fs.readFileSync(log, "utf8").trim().split("\n").slice(-1)[0] ?? ""}`);
-				total += metrics.costUsd ?? 0;
-				results.push({ case: c.name, ref: side.key, run: i, metrics });
-				const what = metrics.error ? `FAILED: ${metrics.error}` : `${metrics.concepts} concepts, ${metrics.linked} linked`;
-				console.log(`rig: ${c.name} ${side.key} #${i}: ${what} ($${(metrics.costUsd ?? 0).toFixed(3)}, total $${total.toFixed(2)})`);
-			}
-		}
-	}
+	for (const c of cases) fs.mkdirSync(path.join(runDir, c.name), { recursive: true });
+	const jobs: Job[] = cases.flatMap((c) => Array.from({ length: runs }, (_, i) => sides.map((side) => ({ case: c.name, ref: side.key, run: i + 1 }))).flat());
+	const dirOf = (ref: string) => sides.find((side) => side.key === ref)!.dir;
+	const lastLine = (log: string) => fs.readFileSync(log, "utf8").trim().split("\n").slice(-1)[0] ?? "";
+	console.log(`rig: checking ${cases.length} cases on both refs (no model calls)`);
+	const { results, skipped, totalUsd: total } = await runJobs({
+		jobs,
+		budgetUsd: env.budgetUsd,
+		check: async (job) => {
+			const log = path.join(runDir, job.case, `${job.ref}-check.log`);
+			const code = await runChild(["--check", "--worktree", dirOf(job.ref), "--case", job.case], log);
+			return code === 0 ? null : lastLine(log) || `the check exited ${code}`;
+		},
+		run: async (job) => {
+			const out = path.join(runDir, job.case, `${job.ref}-${job.run}.json`);
+			const log = path.join(runDir, job.case, `${job.ref}-${job.run}.log`);
+			const code = await runChild(["--worktree", dirOf(job.ref), "--case", job.case, "--run", String(job.run), "--out", out], log);
+			return fs.existsSync(out) ? (JSON.parse(fs.readFileSync(out, "utf8")) as RunMetrics) : failedRun(`run exited ${code}: ${lastLine(log)}`);
+		},
+		onResult: (job, metrics, totalUsd) => {
+			const what = metrics.error ? `FAILED: ${metrics.error}` : `${metrics.concepts} concepts, ${metrics.linked} linked`;
+			console.log(`rig: ${job.case} ${job.ref} #${job.run}: ${what} ($${(metrics.costUsd ?? 0).toFixed(3)}, total $${totalUsd.toFixed(2)})`);
+		},
+	});
 
-	const of = (c: string, ref: string): CaseSummary => summarize(results.filter((r) => r.case === c && r.ref === ref).map((r) => r.metrics));
+	const of = (c: string, ref: string): CaseSummary => summarize(results.filter((r) => r.job.case === c && r.job.ref === ref).map((r) => r.metrics));
 	const twin = (s: CaseSummary) => (s.numbers.twinLinked?.mean ?? 0) > 0.5 * (s.numbers.linked?.mean ?? 0) && (s.numbers.linked?.mean ?? 0) > 0;
 	const report = renderReport({
 		snapshotAt,
@@ -165,7 +185,8 @@ async function compare(): Promise<void> {
 		skippedRuns: skipped,
 		totalUsd: total,
 	});
-	fs.writeFileSync(path.join(runDir, "results.json"), JSON.stringify({ snapshotAt, base: sides[0]!.label, candidate: sides[1]!.label, results }, null, 1));
+	const flat = results.map((r) => ({ ...r.job, metrics: r.metrics }));
+	fs.writeFileSync(path.join(runDir, "results.json"), JSON.stringify({ snapshotAt, base: sides[0]!.label, candidate: sides[1]!.label, results: flat }, null, 1));
 	fs.writeFileSync(path.join(runDir, "report.md"), report);
 	console.log(`\n${report}\nrig: written to ${runDir}`);
 }

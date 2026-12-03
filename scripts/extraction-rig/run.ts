@@ -2,6 +2,11 @@
  * One rig run: one case, one ref, one repetition, in its own process.
  *
  *   tsx scripts/extraction-rig/run.ts --worktree <dir> --case <name> --run <i> --out <file.json>
+ *   tsx scripts/extraction-rig/run.ts --check --worktree <dir> --case <name>
+ *
+ * --check does everything up to the first model call (the copy, the removal,
+ * the anchors, the models, the ref's imports) and exits: compare.ts runs it
+ * for every case on both refs before it spends anything.
  *
  * It copies the snapshot into a fresh temporary data dir, removes the case's
  * own document from that copy (so the run is a first import and its links go
@@ -12,9 +17,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CACHE, SNAPSHOT, loadCases, loadRigEnv } from "./config.ts";
-import { runMetrics, type RigChain, type RigNode, type RunMetrics, type RunTokens } from "./metrics.ts";
+import { failedRun, runCost, runMetrics, type CostLine, type RigChain, type RigNode, type RunMetrics } from "./metrics.ts";
 import { relayFetch, sshTransport } from "./relay-fetch.ts";
 import { buildStretch, resolveAnchors } from "./stretch.ts";
 
@@ -29,17 +34,25 @@ function arg(name: string): string {
 const titleKey = (title: string): string =>
 	(title.split(":")[0] ?? "").replace(/[\u2010-\u2015]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
 
-interface LogLine {
-	input?: number;
-	output?: number;
-	cacheRead?: number;
-	cacheWrite?: number;
+const RIG_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Every line of the copy's request log: every call of this run, nothing else. */
+function readLog(dataDir: string): CostLine[] {
+	const logDir = path.join(dataDir, "logs");
+	if (!fs.existsSync(logDir)) return [];
+	return fs
+		.readdirSync(logDir)
+		.filter((f) => /^requests-.*\.jsonl$/.test(f))
+		.flatMap((f) => fs.readFileSync(path.join(logDir, f), "utf8").split("\n"))
+		.filter((l) => l.trim() !== "")
+		.map((l) => JSON.parse(l) as CostLine);
 }
 
 async function main(): Promise<void> {
+	const check = process.argv.includes("--check");
 	const worktree = path.resolve(arg("worktree"));
 	const caseName = arg("case");
-	const out = path.resolve(arg("out"));
 	const env = loadRigEnv();
 	const c = loadCases().find((x) => x.name === caseName);
 	if (!c) throw new Error(`rig run: no case named "${caseName}"`);
@@ -66,7 +79,11 @@ async function main(): Promise<void> {
 		process.env.ANTHROPIC_API_KEY = "rig-placeholder";
 		delete process.env.LH_MULTI_USER;
 		Object.assign(process.env, { NODE_ENV: "production" });
-		globalThis.fetch = relayFetch(sshTransport(env));
+		globalThis.fetch = check
+			? async () => {
+					throw new Error("rig check: no model calls");
+				}
+			: relayFetch(sshTransport(env));
 
 		// The ref's own code, imported only now that the data dir points at the copy.
 		const from = async (rel: string) => import(pathToFileURL(path.join(worktree, rel)).href);
@@ -78,8 +95,13 @@ async function main(): Promise<void> {
 		const { readSettingsView } = await from("src/server/model-gate.ts");
 		const { piEngineForSpec } = await from("src/agent/models.ts");
 		const { createExtractionPipeline } = await from("src/agent/subagents/extraction.ts");
-		const { lineCost } = await from("src/core/usage.ts");
-		const { createPricer } = await from("src/server/pricing.ts");
+		const needed = { stores, extractionBudgets, deleteSource, legacySourceIds, getGraph, resolveRoleSpec, readSettingsView, piEngineForSpec, createExtractionPipeline };
+		const missing = Object.entries(needed).flatMap(([name, value]) => (value === undefined ? [name] : []));
+		if (missing.length > 0) throw new Error(`rig run: ${worktree} has no ${missing.join(", ")}`);
+		// Priced with the rig's own code, whatever the ref under test carries.
+		const rigFrom = async (rel: string) => import(pathToFileURL(path.join(RIG_ROOT, rel)).href);
+		const { lineCost } = await rigFrom("src/core/usage.ts");
+		const price = (await rigFrom("src/server/pricing.ts")).createPricer();
 
 		// As if this document had never been imported: all of its sources go.
 		const own = new Set<string>([meta.sourceId, ...(meta.filenames ?? []).flatMap((f) => legacySourceIds(f) as string[])]);
@@ -106,6 +128,9 @@ async function main(): Promise<void> {
 			getChunkTokens: extractionBudgets.chunkTokens,
 			getDigestTokens: extractionBudgets.digestTokens,
 		});
+		if (typeof pipeline.importNotes !== "function") throw new Error(`rig run: ${worktree} has no importNotes`);
+		if (check) return;
+		const out = path.resolve(arg("out"));
 
 		const runSource = `doc_${randomBytes(6).toString("hex")}`;
 		let error: string | undefined;
@@ -119,39 +144,37 @@ async function main(): Promise<void> {
 				topics: meta.topics ?? [],
 			});
 		} catch (err) {
-			error = err instanceof Error ? err.message : String(err);
+			error = message(err);
 		}
 
-		// Cost from this copy's request log: every call of this run, nothing else.
-		const logDir = path.join(tmp, "logs");
-		const lines: LogLine[] = fs.existsSync(logDir)
-			? fs
-					.readdirSync(logDir)
-					.filter((f) => /^requests-.*\.jsonl$/.test(f))
-					.flatMap((f) => fs.readFileSync(path.join(logDir, f), "utf8").split("\n"))
-					.filter((l) => l.trim() !== "")
-					.map((l) => JSON.parse(l) as LogLine)
-			: [];
-		const price = createPricer();
-		const costs = lines.map((l) => lineCost(l, price) as number | null);
-		const costUsd = costs.some((x) => x === null) ? null : costs.reduce<number>((a, b) => a + (b ?? 0), 0);
-		const tokens: RunTokens = {
-			input: lines.reduce((a, l) => a + (l.input ?? 0), 0),
-			output: lines.reduce((a, l) => a + (l.output ?? 0), 0),
-			cacheRead: lines.reduce((a, l) => a + (l.cacheRead ?? 0), 0),
-			cacheWrite: lines.reduce((a, l) => a + (l.cacheWrite ?? 0), 0),
-		};
-		// A library can hold the same document twice (two files); links to the
-		// twin say little, so the report counts them apart.
-		const sources = JSON.parse(fs.readFileSync(path.join(tmp, "graph", "sources.json"), "utf8")) as Record<string, { filePath?: string }>;
-		const twinSources = Object.entries(sources)
-			.filter(([id, src]) => id !== runSource && !own.has(id) && src.filePath !== undefined && titleKey(src.filePath) === titleKey(meta.title))
-			.map(([id]) => id);
-		const g = graphNow();
-		const metrics: RunMetrics = {
-			...runMetrics({ nodes: g.nodes, chains: g.chains, runSource, sections: stretch.sections.map((s) => s.id), anchors, twinSources, costUsd, tokens }),
-			...(error !== undefined ? { error } : {}),
-		};
+		// The spend first: whatever goes wrong after this, the run's cost is recorded.
+		const spent = runCost(readLog(tmp), (line) => lineCost(line, price) as number | null);
+		let metrics: RunMetrics;
+		try {
+			// A library can hold the same document twice (two files); links to the
+			// twin say little, so the report counts them apart.
+			const sources = JSON.parse(fs.readFileSync(path.join(tmp, "graph", "sources.json"), "utf8")) as Record<string, { filePath?: string }>;
+			const twinSources = Object.entries(sources)
+				.filter(([id, src]) => id !== runSource && !own.has(id) && src.filePath !== undefined && titleKey(src.filePath) === titleKey(meta.title))
+				.map(([id]) => id);
+			const g = graphNow();
+			metrics = {
+				...runMetrics({
+					nodes: g.nodes,
+					chains: g.chains,
+					runSource,
+					sections: stretch.sections.map((s) => s.id),
+					anchors,
+					twinSources,
+					costUsd: spent.usd,
+					unpricedCalls: spent.unpriced,
+					tokens: spent.tokens,
+				}),
+				...(error !== undefined ? { error } : {}),
+			};
+		} catch (err) {
+			metrics = failedRun(`${error !== undefined ? `${error}; ` : ""}measuring the run: ${message(err)}`, spent);
+		}
 		fs.mkdirSync(path.dirname(out), { recursive: true });
 		fs.writeFileSync(out, JSON.stringify(metrics, null, 1));
 	} finally {
@@ -162,7 +185,7 @@ async function main(): Promise<void> {
 main().then(
 	() => process.exit(0),
 	(err: unknown) => {
-		console.error(err instanceof Error ? err.message : String(err));
+		console.error(message(err));
 		process.exit(1);
 	},
 );

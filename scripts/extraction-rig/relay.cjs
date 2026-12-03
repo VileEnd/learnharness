@@ -21,20 +21,35 @@ function checkRelayRequest(req) {
 }
 
 const DROP_OUT = /^(x-api-key|authorization|host|content-length)$/i;
+
+/** The stored key, or why there is none. Never a parse or header error: a
+ *  JSON parse error quotes a stretch of the file, and Node's header check
+ *  quotes a value it refuses, so the key passes here as plain printable
+ *  ASCII or not at all. */
+function storedKey() {
+	let key;
+	try {
+		key = JSON.parse(require("fs").readFileSync(process.env.LH_AUTH_FILE || "/data/auth.json", "utf8")).ANTHROPIC_API_KEY;
+	} catch {
+		return { problem: "relay: the auth file cannot be read" };
+	}
+	if (typeof key !== "string" || !/^[\x21-\x7e]+$/.test(key)) return { problem: "relay: the auth file has no usable Anthropic key" };
+	return { key };
+}
 const DROP_BACK = /^(content-encoding|content-length|transfer-encoding|connection)$/i;
 
-async function relay(req) {
-	const answer = (a) => process.stdout.write(JSON.stringify(a));
+async function relay(req, write) {
+	const answer = (a) => (write || ((s) => process.stdout.write(s)))(JSON.stringify(a));
 	try {
 		const refusal = checkRelayRequest(req);
 		if (refusal) return answer({ status: 599, headers: {}, body: refusal });
-		const file = process.env.LH_AUTH_FILE || "/data/auth.json";
-		const key = JSON.parse(require("fs").readFileSync(file, "utf8")).ANTHROPIC_API_KEY;
-		if (!key) return answer({ status: 599, headers: {}, body: "relay: no Anthropic key in the auth file" });
+		const { key, problem } = storedKey();
+		if (problem) return answer({ status: 599, headers: {}, body: problem });
 		const headers = {};
 		for (const [name, value] of Object.entries(req.headers || {})) if (!DROP_OUT.test(name)) headers[name] = value;
 		headers["x-api-key"] = key;
-		const res = await fetch(req.url, { method: "POST", headers, body: req.body });
+		// No redirects: one would carry the key to wherever it points.
+		const res = await fetch(req.url, { method: "POST", headers, body: req.body, redirect: "error" });
 		const body = await res.text();
 		const back = {};
 		res.headers.forEach((value, name) => {

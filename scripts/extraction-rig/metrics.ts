@@ -47,9 +47,68 @@ export interface RunMetrics {
 	taskNamed: string[];
 	chains: number;
 	anchorHits: Record<string, boolean>;
+	/** Priced spend of the run; null only when a run left no cost behind. */
 	costUsd: number | null;
+	/** Billable calls the rig could not price: their cost is missing from costUsd. */
+	unpricedCalls: number;
 	tokens: RunTokens;
 	error?: string;
+}
+
+/** The request-log fields the rig reads (src/agent/request-log.ts). */
+export interface CostLine {
+	outcome?: string;
+	model?: string;
+	input?: number;
+	output?: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+	providerCostUsd?: number;
+}
+
+const billed = (l: CostLine): boolean =>
+	l.providerCostUsd !== undefined || l.input !== undefined || l.output !== undefined || l.cacheRead !== undefined || l.cacheWrite !== undefined;
+
+/** A run's spend from its request log, by the usage page's rule (foldSpend in
+ *  src/core/usage.ts): priced calls add up; a failed call that reported no
+ *  usage was not billed and costs nothing; any other call without a price is
+ *  counted, never guessed and never allowed to hide the rest. */
+export function runCost<L extends CostLine>(lines: readonly L[], price: (line: L) => number | null): { usd: number; unpriced: number; tokens: RunTokens } {
+	let usd = 0;
+	let unpriced = 0;
+	const tokens: RunTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	for (const l of lines) {
+		tokens.input += l.input ?? 0;
+		tokens.output += l.output ?? 0;
+		tokens.cacheRead += l.cacheRead ?? 0;
+		tokens.cacheWrite += l.cacheWrite ?? 0;
+		const cost = price(l);
+		if (cost !== null) usd += cost;
+		else if (l.outcome !== "error" || billed(l)) unpriced++;
+	}
+	return { usd, unpriced, tokens };
+}
+
+/** A run that produced no measurements, with whatever it is known to have spent. */
+export function failedRun(error: string, spent?: { usd: number; unpriced: number; tokens: RunTokens }): RunMetrics {
+	return {
+		concepts: 0,
+		new: 0,
+		linked: 0,
+		twinLinked: 0,
+		linkRate: null,
+		sectionsHit: 0,
+		sectionsTotal: 0,
+		emptySections: [],
+		bundled: [],
+		taskNamed: [],
+		chains: 0,
+		anchorHits: {},
+		costUsd: spent ? spent.usd : null,
+		unpricedCalls: spent ? spent.unpriced : 0,
+		tokens: spent ? spent.tokens : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		error,
+	};
 }
 
 const BUNDLED: readonly RegExp[] = [
@@ -85,6 +144,7 @@ export function runMetrics(i: {
 	/** Sources of documents with the case document's title. */
 	twinSources?: string[];
 	costUsd: number | null;
+	unpricedCalls?: number;
 	tokens: RunTokens;
 }): RunMetrics {
 	const mine = (p: { chatId: string }) => p.chatId === i.runSource;
@@ -108,6 +168,7 @@ export function runMetrics(i: {
 		chains: i.chains.filter((c) => c.provenance.some(mine)).length,
 		anchorHits: Object.fromEntries(Object.entries(i.anchors).map(([name, anchorIds]) => [name, anchorIds.some((id) => ids.has(id))])),
 		costUsd: i.costUsd,
+		unpricedCalls: i.unpricedCalls ?? 0,
 		tokens: i.tokens,
 	};
 }
@@ -135,7 +196,7 @@ export interface CaseSummary {
 	failures: string[];
 	/** Every run's known cost, failed runs included. */
 	costUsd: number;
-	/** Runs whose cost the log could not price. */
+	/** Runs with a cost left behind unknown or calls the rig could not price. */
 	costUnknown: number;
 }
 
@@ -173,7 +234,7 @@ export function summarize(runs: RunMetrics[]): CaseSummary {
 		sectionsTotal: Math.max(0, ...runs.map((r) => r.sectionsTotal)),
 		failures: runs.flatMap((r) => (r.error !== undefined ? [r.error] : [])),
 		costUsd: runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),
-		costUnknown: runs.filter((r) => r.costUsd === null).length,
+		costUnknown: runs.filter((r) => r.costUsd === null || r.unpricedCalls > 0).length,
 	};
 }
 
@@ -237,7 +298,7 @@ export function renderReport(r: {
 			out.push(`- Task-shaped names: ${listCounts(s.taskNamed, s.ok)}`);
 			out.push(`- Sections without findings: ${listCounts(s.emptySections, s.ok)}`);
 			if (s.failures.length > 0) out.push(`- Failed runs: ${s.failures.join("; ")}`);
-			if (s.costUnknown > 0) out.push(`- Runs without a known cost: ${s.costUnknown}`);
+			if (s.costUnknown > 0) out.push(`- Runs whose cost is not fully known (missing from the total): ${s.costUnknown}`);
 		}
 	}
 	return `${out.join("\n")}\n`;

@@ -11,6 +11,30 @@ import { SNAPSHOT, loadCases, loadRigEnv } from "./config.ts";
 
 const PLAIN_PATH = /^[\w/.-]+$/;
 
+/** producer | consumer. Settles only once BOTH have exited, and fails unless
+ *  both exited 0: the consumer can finish first, on a producer that has closed
+ *  its output but not yet reported its failure (tar's "file changed as we
+ *  read it" during a running extraction), and that snapshot is torn. */
+export function pipe(producer: [string, string[], string?], consumer: [string, string[], string?]): Promise<void> {
+	const from = spawn(producer[0], producer[1], { stdio: ["ignore", "pipe", "inherit"] });
+	const to = spawn(consumer[0], consumer[1], { stdio: ["pipe", "inherit", "inherit"] });
+	from.stdout.pipe(to.stdin);
+	to.stdin.on("error", () => {}); // EPIPE when the consumer stops early: its exit code says why
+	const exit = (p: typeof from | typeof to) =>
+		new Promise<number | null>((resolve) => {
+			p.on("error", () => resolve(null));
+			p.on("close", (code) => resolve(code));
+		});
+	return Promise.all([exit(from), exit(to)]).then(([a, b]) => {
+		for (const [code, [cmd, , label]] of [
+			[a, producer],
+			[b, consumer],
+		] as const) {
+			if (code !== 0) throw new Error(`rig: ${label ?? cmd} ${code === null ? "did not run to the end" : `exited ${code}`}`);
+		}
+	});
+}
+
 export async function pull(): Promise<void> {
 	const env = loadRigEnv();
 	const cases = loadCases();
@@ -27,21 +51,11 @@ export async function pull(): Promise<void> {
 	const tmp = `${SNAPSHOT}.tmp`;
 	fs.rmSync(tmp, { recursive: true, force: true });
 	fs.mkdirSync(tmp, { recursive: true });
-	await new Promise<void>((resolve, reject) => {
-		// The pattern is quoted for the server's shell, which ssh hands the command to.
-		const remote = spawn("ssh", ssh(env.container, "tar", "-C", tenantDir, "-cf", "-", "'--exclude=graph/positions.json.*'", ...wanted), {
-			stdio: ["ignore", "pipe", "inherit"],
-		});
-		const local = spawn("tar", ["-xf", "-", "-C", tmp], { stdio: ["pipe", "inherit", "inherit"] });
-		remote.stdout.pipe(local.stdin);
-		let failed = false;
-		const fail = (what: string) => {
-			if (!failed) reject(new Error(`rig: ${what}`));
-			failed = true;
-		};
-		remote.on("close", (code) => code !== 0 && fail(`remote tar exited ${code}`));
-		local.on("close", (code) => (code === 0 ? !failed && resolve() : fail(`local tar exited ${code}`)));
-	});
+	// The pattern is quoted for the server's shell, which ssh hands the command to.
+	await pipe(
+		["ssh", ssh(env.container, "tar", "-C", tenantDir, "-cf", "-", "'--exclude=graph/positions.json.*'", ...wanted), "the remote tar"],
+		["tar", ["-xf", "-", "-C", tmp], "the local tar"],
+	);
 	for (const d of docs) {
 		if (!fs.existsSync(path.join(tmp, "documents", d, "meta.json"))) throw new Error(`rig: document ${d} is not in the library`);
 	}

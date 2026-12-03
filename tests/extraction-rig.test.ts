@@ -12,6 +12,7 @@ import { describe, it } from "node:test";
 import {
 	bundledName,
 	renderReport,
+	runCost,
 	runMetrics,
 	summarize,
 	taskShapedName,
@@ -22,7 +23,8 @@ import {
 import { relayFetch } from "../scripts/extraction-rig/relay-fetch.ts";
 import { loadRigEnv, parseCases } from "../scripts/extraction-rig/config.ts";
 import { buildStretch, resolveAnchors } from "../scripts/extraction-rig/stretch.ts";
-import { estimateUsd } from "../scripts/extraction-rig/compare.ts";
+import { estimateUsd, runJobs } from "../scripts/extraction-rig/compare.ts";
+import { pipe } from "../scripts/extraction-rig/pull.ts";
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -80,6 +82,7 @@ const run = (concepts: number, extra: Partial<RunMetrics> = {}): RunMetrics => (
 	chains: 0,
 	anchorHits: {},
 	costUsd: 0.1,
+	unpricedCalls: 0,
 	tokens,
 	...extra,
 });
@@ -217,5 +220,67 @@ describe("extraction rig: duplicates and the budget", () => {
 	it("estimates high: extractor and twice the chunk for the auditor, 3k output each", () => {
 		// (1000 + 3000 + 2*1000 + 3000) input * $2/M + 6000 output * $10/M = $0.078 per chunk and run; 3 runs x 2 refs.
 		assert.equal(Math.round(estimateUsd([1000], 3, 2, { input: 2e-6, output: 1e-5 }) * 1e6) / 1e6, 0.468);
+	});
+});
+
+describe("extraction rig: what the final review found", () => {
+	it("prices a run like the usage page: a failed call without usage costs nothing, an unpriced call is counted apart", () => {
+		const lines = [
+			{ outcome: "ok", model: "m", input: 100, output: 10 },
+			{ outcome: "error", model: "m" },
+			{ outcome: "ok", model: "unknown", input: 50, output: 5 },
+		];
+		const cost = runCost(lines, (l) => (l.model === "m" && l.input !== undefined ? 0.02 : null));
+		assert.equal(cost.usd, 0.02);
+		assert.equal(cost.unpriced, 1);
+		assert.equal(cost.tokens.input, 150);
+	});
+
+	it("checks every case on both refs before the first paid run, and runs nothing when one fails", async () => {
+		const ran: string[] = [];
+		await assert.rejects(
+			runJobs({
+				jobs: [
+					{ case: "a", ref: "base", run: 1 },
+					{ case: "b", ref: "base", run: 1 },
+				],
+				budgetUsd: 1,
+				check: async (job) => (job.case === "b" ? 'anchor "X": no concept has this name' : null),
+				run: async (job) => {
+					ran.push(job.case);
+					return run(1);
+				},
+			}),
+			/b on base: anchor "X"/,
+		);
+		assert.deepEqual(ran, []);
+	});
+
+	it("never puts the stored key or the auth file's text into the relay's answer", async () => {
+		const { relay } = createRequire(import.meta.url)("../scripts/extraction-rig/relay.cjs") as {
+			relay: (req: object, write: (s: string) => void) => Promise<void>;
+		};
+		const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rig-auth-")), "auth.json");
+		const saved = process.env.LH_AUTH_FILE;
+		const out: string[] = [];
+		const ask = () => relay({ method: "POST", url: "https://api.anthropic.com/v1/messages", headers: {}, body: "{}" }, (s) => out.push(s));
+		try {
+			process.env.LH_AUTH_FILE = file;
+			fs.writeFileSync(file, '{"ANTHROPIC_API_KEY": sk-ant-SECRET}');
+			await ask();
+			// Node's header check quotes a value with a line break or NUL in it.
+			fs.writeFileSync(file, JSON.stringify({ ANTHROPIC_API_KEY: "sk-ant-SECRET\nz" }));
+			await ask();
+		} finally {
+			process.env.LH_AUTH_FILE = saved;
+		}
+		assert.equal(out.length, 2);
+		// JSON.parse quotes a stretch of the file ("sk-ant-SEC"...), so match the key's start.
+		for (const answer of out) assert.doesNotMatch(answer, /sk-ant/);
+		assert.match(out[1]!, /no usable Anthropic key/);
+	});
+
+	it("fails the pull when the sending side fails, even after the receiving side finished", async () => {
+		await assert.rejects(pipe(["sh", ["-c", "exec 1>&-; sleep 0.3; exit 1"]], ["cat", []]), /exited 1/);
 	});
 });
