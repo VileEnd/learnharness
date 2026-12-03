@@ -328,3 +328,4 @@ With `CADDY_TLS=internal` and local names instead, change the hostnames (NixOS o
 - **Redirect loop or 500 at login:** check that `AUTH_URL`, `KC_HOSTNAME` and the client's redirect URI all use the current hostnames.
 - **403 after login:** the user isn't in the `learnharness` group.
 - **Demos fail with "No render engine available":** the image is missing Chromium. Rebuild with `docker compose build --no-cache learnharness`.
+- **Home graph opens blank or far off to one side (drifted before 0.95.1):** from a checkout, `npx tsx scripts/recenter-graph-positions.ts <data dir or data/users/<sub>> --dry-run` shows the shift; run it again without `--dry-run`, with the app idle, to move the layout back to the origin (it keeps a timestamped `positions.json.bak-*`).

@@ -10,10 +10,16 @@
  */
 
 import assert from "node:assert/strict";
+import { createGraphSimulation, type LayoutNode } from "../src/core/layout.ts";
+import { createTokenHex } from "../components/css-color.ts";
 import { describe, it, it as test } from "node:test";
 import {
 	applyClusterLabels,
 	arrowGeometry,
+	cameraShowsNoNodes,
+	LabelWrapCache,
+	liveSimOptions,
+	physicsReheat,
 	isImpNodeId,
 	boxBlurRound,
 	cameraMovedPastSlop,
@@ -477,5 +483,159 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 			W, MAXL, measure,
 		);
 		assert.equal(changed, false);
+	});
+});
+
+// ─── 0.95.1: the home graph drifted off screen ────────────────────────────
+
+describe("physicsReheat: only the user's own change re-runs the layout", () => {
+	const saved = { ...DEFAULT_PHYSICS_TUNING, depthMode: "vertical" as const, depthStrength: 2 };
+	it("mount (no tuning yet) never reheats", () => {
+		assert.equal(physicsReheat(null, DEFAULT_PHYSICS_TUNING, false), false);
+		assert.equal(physicsReheat(null, saved, true), false);
+	});
+	it("the saved settings arriving never reheat", () => {
+		assert.equal(physicsReheat(DEFAULT_PHYSICS_TUNING, saved, false), false);
+	});
+	it("an unchanged tuning never reheats, even after a user touch", () => {
+		assert.equal(physicsReheat(saved, { ...saved }, true), false);
+	});
+	it("a user's slider change reheats", () => {
+		assert.equal(physicsReheat(saved, { ...saved, gravity: 0.2 }, true), true);
+	});
+});
+
+describe("live sim: no drift from re-running a settled layout", () => {
+	// Three inference levels, 10 nodes each (a_i → b_i → c_i), plus an
+	// orphan 10,000 below everything: the shape that walked the real graph
+	// off screen (the bbox midpoint followed the orphan).
+	const ids = ["a", "b", "c"].flatMap((p) => Array.from({ length: 10 }, (_, i) => `${p}${i}`));
+	const edges = Array.from({ length: 10 }, (_, i) => [
+		{ from: `a${i}`, to: `b${i}` },
+		{ from: `b${i}`, to: `c${i}` },
+	]).flat();
+	const tuning = { ...DEFAULT_PHYSICS_TUNING, depthMode: "vertical" as const, depthStrength: 2.4, depthSpacing: 80 };
+	type P = Map<string, { x: number; y: number }>;
+	const run = (from: P, center?: "bbox"): P => {
+		const nodes = [...from].map(([id, p]) => ({ id, x: p.x, y: p.y, label: id }));
+		const options = liveSimOptions({ nodes, logicalEdges: edges, impLinks: [], clusters: [] }, tuning);
+		if (center === "bbox") {
+			const ys = nodes.map((n) => n.y);
+			options.depthAnchor = { ...options.depthAnchor!, balanced: false, center: { x: 0, y: (Math.min(...ys) + Math.max(...ys)) / 2 } };
+		}
+		const sim = createGraphSimulation(nodes as LayoutNode[], edges, options);
+		sim.alpha(1); // what setPhysicsTuning's reheat does
+		while (sim.alpha() >= 0.005) sim.tick();
+		return new Map(nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
+	};
+	const meanShift = (a: P, b: P): number => {
+		let dy = 0;
+		let dx = 0;
+		for (const id of ids) {
+			dx += b.get(id)!.x - a.get(id)!.x;
+			dy += b.get(id)!.y - a.get(id)!.y;
+		}
+		return Math.hypot(dx, dy) / ids.length;
+	};
+	const start: P = new Map(ids.map((id, i) => [id, { x: (i % 10) * 30, y: 1000 - "abc".indexOf(id[0]!) * 80 + (i % 3) }]));
+	start.set("orphan", { x: 100, y: 11_000 });
+	const settled = run(start);
+
+	it("running twice from a settled layout leaves it in place", () => {
+		const once = run(settled);
+		const twice = run(once);
+		assert.ok(meanShift(settled, once) < 0.5, `first re-run moved ${meanShift(settled, once)}`);
+		assert.ok(meanShift(once, twice) < 0.5, `second re-run moved ${meanShift(once, twice)}`);
+	});
+	it("the old bbox-midpoint anchor does drift (the guard has teeth)", () => {
+		assert.ok(meanShift(settled, run(settled, "bbox")) > 100);
+	});
+});
+
+describe("cameraShowsNoNodes: re-frame a saved camera that misses the graph", () => {
+	const bbox = { minX: 0, maxX: 10_000, minY: 0, maxY: 5_000 };
+	it("a camera on the graph keeps it", () => {
+		assert.equal(cameraShowsNoNodes(bbox, 20, { k: 0.05, x: 10, y: 10 }, 400, 300), false);
+	});
+	it("a camera zoomed into empty space inside the graph is legitimate", () => {
+		assert.equal(cameraShowsNoNodes(bbox, 20, { k: 2, x: -10_000, y: -5_000 }, 400, 300), false);
+	});
+	it("a camera far from the graph re-frames", () => {
+		assert.equal(cameraShowsNoNodes(bbox, 20, { k: 0.5, x: 0, y: -40_000 }, 400, 300), true);
+	});
+	it("the label pad counts: a camera just past the bbox but on the labels keeps it", () => {
+		// The bbox ends 10px above the viewport's top edge; labels reach 20 world units further.
+		const t = { k: 1, x: 0, y: -5_010 };
+		assert.equal(cameraShowsNoNodes(bbox, 0, t, 400, 300), true);
+		assert.equal(cameraShowsNoNodes(bbox, 20, t, 400, 300), false);
+	});
+	it("no nodes (an empty bbox) is not an empty view", () => {
+		assert.equal(cameraShowsNoNodes({ minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity }, 20, { k: 1, x: 0, y: 0 }, 400, 300), false);
+	});
+});
+
+describe("holdCentroid lets a drag pull the neighbours along", () => {
+	it("a pinned node's neighbour follows it", () => {
+		const nodes: LayoutNode[] = [
+			{ id: "a", x: 0, y: 0 },
+			{ id: "b", x: 30, y: 0 },
+		];
+		const sim = createGraphSimulation(nodes, [{ from: "a", to: "b" }], { holdCentroid: true });
+		nodes[0]!.fx = 1000;
+		nodes[0]!.fy = 0;
+		sim.alphaTarget(0.3);
+		for (let i = 0; i < 200; i++) sim.tick();
+		assert.ok(nodes[1]!.x! > 600, `neighbour stopped at ${nodes[1]!.x}`);
+	});
+});
+
+describe("LabelWrapCache", () => {
+	const measure = (s: string) => s.length * 6;
+	it("a hit returns the same lines without measuring again", () => {
+		const cache = new LabelWrapCache();
+		let calls = 0;
+		const counted = (s: string) => {
+			calls++;
+			return measure(s);
+		};
+		const first = cache.wrap("500 8px sans", 60, "a fairly long label to wrap", counted);
+		const measured = calls;
+		assert.ok(measured > 0);
+		const second = cache.wrap("500 8px sans", 60, "a fairly long label to wrap", counted);
+		assert.equal(second, first);
+		assert.equal(calls, measured);
+	});
+	it("a different font or width wraps afresh", () => {
+		const cache = new LabelWrapCache();
+		const a = cache.wrap("500 8px sans", 60, "a fairly long label to wrap", measure);
+		assert.notEqual(cache.wrap("500 9px sans", 60, "a fairly long label to wrap", measure), a);
+		assert.deepEqual(cache.wrap("500 8px sans", 600, "a fairly long label to wrap", measure), ["a fairly long label to wrap"]);
+		assert.equal(cache.size, 3);
+	});
+	it("is bounded", () => {
+		const cache = new LabelWrapCache(2);
+		for (const t of ["x", "y", "z"]) cache.wrap("f", 10, t, measure);
+		assert.ok(cache.size <= 2);
+	});
+});
+
+describe("tokenHex cache", () => {
+	it("converts a token once per theme and again after a theme change", () => {
+		const theme = new Map([["--primary", "oklch(0.6 0.1 250)"]]);
+		const converted: string[] = [];
+		const tokenHex = createTokenHex(
+			(v) => theme.get(v) ?? "",
+			(css) => {
+				converted.push(css);
+				return css.includes("250") ? "#3366cc" : "#cc6633";
+			},
+		);
+		assert.equal(tokenHex("--primary"), "#3366cc");
+		assert.equal(tokenHex("--primary"), "#3366cc");
+		assert.equal(converted.length, 1);
+		theme.set("--primary", "oklch(0.6 0.1 40)"); // the theme changed
+		assert.equal(tokenHex("--primary"), "#cc6633");
+		assert.equal(converted.length, 2);
+		assert.equal(tokenHex("--missing"), "#888888");
 	});
 });

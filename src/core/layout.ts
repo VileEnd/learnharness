@@ -64,6 +64,27 @@ export interface DepthAnchor {
 	center?: { x: number; y: number };
 	/** Inner ring radius (radial only; depth-0 nodes sit at this ring). */
 	baseRadius?: number;
+	/** Vertical only: ignore `center.y` and place the depth-0 line where the
+	 *  depth force pulls the CURRENT layout with zero net force (the mean of
+	 *  y + depth·spacing over the depth-anchored nodes). A settled layout
+	 *  then stays exactly where it is, however often the simulation runs,
+	 *  and one far-off node moves the line by 1/n of its offset, not half of
+	 *  it (the bbox midpoint made each run translate the graph: 0.95.1). */
+	balanced?: boolean;
+}
+
+/** The mean position of the nodes: the live sim's gravity target. Unlike
+ *  the bbox midpoint, gravity toward it nets to zero on the current layout,
+ *  so re-running the simulation never translates the graph. */
+export function layoutCentroid(nodes: ReadonlyArray<{ x?: number; y?: number }>): { x: number; y: number } {
+	if (nodes.length === 0) return { x: 0, y: 0 };
+	let sx = 0;
+	let sy = 0;
+	for (const n of nodes) {
+		sx += n.x ?? 0;
+		sy += n.y ?? 0;
+	}
+	return { x: sx / nodes.length, y: sy / nodes.length };
 }
 
 /** Inference depth per node: the longest chain of directed edges from a
@@ -200,6 +221,13 @@ export interface SimOptions {
 		clusters: ReadonlyArray<{ members: ReadonlyArray<string> }>;
 		strength: number;
 	};
+	/** Hold the free nodes' centroid still: after every other force, each
+	 *  tick removes the free nodes' mean velocity, so the forces reshape the
+	 *  layout but never translate it (Barnes-Hut's approximate repulsion and
+	 *  the orphan-only pulls are not momentum-neutral; re-run often enough,
+	 *  their net push walked the graph away: 0.95.1). Off while any node is
+	 *  pinned: during a drag the neighbours must follow the dragged node. */
+	holdCentroid?: boolean;
 }
 
 /** Link input: edges are undirected for layout purposes. */
@@ -475,7 +503,19 @@ export function createGraphSimulation(
 		const c = da.center ?? { x: 0, y: 0 };
 		const orphanMask = orphan; // ORPHAN RULE: depth skips unstructured nodes
 		if (da.mode === "vertical") {
-			const baseY = c.y;
+			let baseY = c.y;
+			if (da.balanced) {
+				// Zero net pull on the current layout: Σ(targetY − y) = 0.
+				let sum = 0;
+				let count = 0;
+				for (let i = 0; i < nodes.length; i++) {
+					if (orphanMask?.[i]) continue;
+					const n = nodes[i]!;
+					sum += (n.y ?? 0) + (depths.get(n.id) ?? 0) * spacing;
+					count++;
+				}
+				if (count > 0) baseY = sum / count;
+			}
 			sim.force("depth", (alpha: number) => {
 				for (let i = 0; i < nodes.length; i++) {
 					if (orphanMask?.[i]) continue;
@@ -506,6 +546,31 @@ export function createGraphSimulation(
 				}
 			});
 		}
+	}
+
+	// Registered LAST: d3 applies forces in insertion order, so this sees
+	// every other force's velocity change for the tick.
+	if (options.holdCentroid) {
+		sim.force("holdCentroid", () => {
+			// A drag pins a node: the free nodes' momentum is the drag's
+			// pull on its neighbours, so leave it alone until release.
+			for (const n of nodes) if (n.fx != null || n.fy != null) return;
+			let sx = 0;
+			let sy = 0;
+			let count = 0;
+			for (const n of nodes) {
+				sx += n.vx ?? 0;
+				sy += n.vy ?? 0;
+				count++;
+			}
+			if (count === 0) return;
+			const mx = sx / count;
+			const my = sy / count;
+			for (const n of nodes) {
+				n.vx = (n.vx ?? 0) - mx;
+				n.vy = (n.vy ?? 0) - my;
+			}
+		});
 	}
 	return sim;
 }

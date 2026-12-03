@@ -67,11 +67,13 @@ import {
 	type PhysicsTuning,
 	type RegionTuning,
 	INCREMENTAL_GRAVITY,
+	layoutCentroid,
 	LINK_DISTANCE,
 	type DepthAnchorMode,
 	type GraphRenderSettings,
 	type LayoutNode,
 	type Position,
+	type SimOptions,
 	type RenderedMode,
 } from "@/src/core";
 
@@ -598,20 +600,20 @@ function rgbaFromHex(hex: string, alpha: number): string {
 
 /** Word-wrap for canvas text. Never truncates: overlong single words are
  *  hard-broken by character so no line ever exceeds maxWidth. */
-function wrapLabel(context: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+function wrapLabelUncached(measure: (s: string) => number, text: string, maxWidth: number): string[] {
 	const lines: string[] = [];
 	for (const word of text.split(/\s+/).filter(Boolean)) {
 		const last = lines.length > 0 ? lines[lines.length - 1]! : null;
 		if (last !== null) {
 			const joined = `${last} ${word}`;
-			if (context.measureText(joined).width <= maxWidth) {
+			if (measure(joined) <= maxWidth) {
 				lines[lines.length - 1] = joined;
 				continue;
 			}
 		}
 		let chunk = "";
 		for (const char of graphemes(word)) {
-			if (chunk && context.measureText(`${chunk}${char}`).width > maxWidth) {
+			if (chunk && measure(`${chunk}${char}`) > maxWidth) {
 				lines.push(chunk);
 				chunk = char;
 			} else {
@@ -621,6 +623,44 @@ function wrapLabel(context: CanvasRenderingContext2D, text: string, maxWidth: nu
 		if (chunk) lines.push(chunk);
 	}
 	return lines;
+}
+
+/** Wrapped node labels, keyed by font, wrap width and label: a geometry
+ *  rebuild runs every frame while the live sim moves nodes, and re-wrapping
+ *  thousands of labels (grapheme split + measureText) was most of each
+ *  frame (0.95.1). The lines depend on nothing else, so a hit returns the
+ *  same array. Bounded: cleared wholesale past `limit` entries (a font or
+ *  size change starts a fresh set; the old one is garbage). */
+export class LabelWrapCache {
+	private entries = new Map<string, string[]>();
+	constructor(private readonly limit = 20_000) {}
+	wrap(font: string, maxWidth: number, text: string, measure: (s: string) => number): string[] {
+		const key = `${font}\u0000${maxWidth}\u0000${text}`;
+		const hit = this.entries.get(key);
+		if (hit) return hit;
+		if (this.entries.size >= this.limit) this.entries.clear();
+		const lines = wrapLabelUncached(measure, text, maxWidth);
+		this.entries.set(key, lines);
+		return lines;
+	}
+	get size(): number {
+		return this.entries.size;
+	}
+	clear(): void {
+		this.entries.clear();
+	}
+}
+
+const labelWrapCache = new LabelWrapCache();
+// A web font that finishes loading changes the widths under the same font
+// string: drop the wraps measured with the fallback.
+if (typeof document !== "undefined" && document.fonts && typeof document.fonts.addEventListener === "function") {
+	document.fonts.addEventListener("loadingdone", () => labelWrapCache.clear());
+}
+
+/** wrapLabelUncached through the shared cache, measured with the context's current font. */
+function wrapLabel(context: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+	return labelWrapCache.wrap(context.font, maxWidth, text, (s) => context.measureText(s).width);
 }
 
 /** World-unit sizes for the label pass, derived once per geometry build. */
@@ -793,6 +833,78 @@ export function placeLabels(candidates: readonly LabelCandidate[], pad = 2): Map
 
 // ─── The renderer ───────────────────────────────────────────────────────────
 
+/** Two physics tunings that drive the same simulation. */
+export function samePhysics(a: PhysicsTuning, b: PhysicsTuning): boolean {
+	return (Object.keys(a) as Array<keyof PhysicsTuning>).every((k) => Object.is(a[k], b[k]));
+}
+
+/** Whether a physics-tuning update re-runs the layout (0.95.1). Only the
+ *  user's own change does: mounting, the saved settings arriving, or an
+ *  unchanged tuning must not, because a re-run ends in a positions commit
+ *  (PUT /api/graph/positions) and the home view never triggers a write.
+ *  `previous` is the tuning this renderer already runs (null: none yet). */
+export function physicsReheat(previous: PhysicsTuning | null, next: PhysicsTuning, userChanged: boolean): boolean {
+	return userChanged && previous !== null && !samePhysics(previous, next);
+}
+
+/** The live simulation's options for `data` at `tuning`: what buildSim
+ *  hands createGraphSimulation. Gravity pulls toward the node centroid and
+ *  the vertical depth rows are balanced on the current layout, so running
+ *  the simulation again from a settled layout leaves it where it is (the
+ *  bbox midpoint let one far-off node translate the whole graph on every
+ *  run, and the saved result compounded: 0.95.1); the centroid hold
+ *  cancels what net push the remaining forces leave. Exported for tests. */
+export function liveSimOptions(
+	data: Pick<CanvasData, "nodes" | "logicalEdges" | "impLinks" | "clusters" | "pullClusters">,
+	t: PhysicsTuning,
+): SimOptions {
+	const center = layoutCentroid(data.nodes);
+	const pull = data.pullClusters ?? data.clusters;
+	return {
+		logicalEdges: data.logicalEdges,
+		impLinks: data.impLinks,
+		gravity: { x: center.x, y: center.y, strength: t.gravity },
+		alphaDecay: LIVE_ALPHA_DECAY,
+		velocityDecay: t.velocityDecay,
+		chargeStrength: t.chargeStrength,
+		linkStrength: t.linkStrength,
+		linkDistance: t.linkDistance,
+		clusterPull: pull.length > 0 ? { clusters: pull, strength: t.clusterPull } : undefined,
+		holdCentroid: true,
+		depthAnchor:
+			t.depthMode === "off"
+				? undefined
+				: {
+						mode: t.depthMode,
+						strength: t.depthStrength,
+						spacing: t.depthSpacing,
+						baseRadius: t.depthBaseRadius,
+						center,
+						balanced: true,
+					},
+	};
+}
+
+/** True when the camera `t` misses the whole graph on a w×h canvas: the
+ *  world bbox, padded by `pad` world units (discs and labels), does not
+ *  intersect the viewport. A saved camera that no longer frames the graph
+ *  (moved data) would open on a blank canvas; a camera zoomed into empty
+ *  space INSIDE the graph is the user's own and stays. Exported for tests. */
+export function cameraShowsNoNodes(
+	bbox: { minX: number; maxX: number; minY: number; maxY: number },
+	pad: number,
+	t: { k: number; x: number; y: number },
+	w: number,
+	h: number,
+): boolean {
+	if (!(bbox.minX <= bbox.maxX && bbox.minY <= bbox.maxY)) return false; // no nodes: nothing to frame
+	const left = (bbox.minX - pad) * t.k + t.x;
+	const right = (bbox.maxX + pad) * t.k + t.x;
+	const top = (bbox.minY - pad) * t.k + t.y;
+	const bottom = (bbox.maxY + pad) * t.k + t.y;
+	return right < 0 || left > w || bottom < 0 || top > h;
+}
+
 export class GraphCanvasRenderer {
 	private canvas: HTMLCanvasElement;
 	private ctx: CanvasRenderingContext2D;
@@ -917,8 +1029,11 @@ export class GraphCanvasRenderer {
 	private regionMeta: { id: string; label: string | null; lines: string[] | null; cx: number; cy: number; hue: number }[] = [];
 	private regionTuning: RegionTuning = DEFAULT_REGION_TUNING;
 	private physicsTuning: PhysicsTuning = DEFAULT_PHYSICS_TUNING;
-	/** Gravity center for the live sim (graph bbox centroid at setData). */
-	private simCenter: Pt = { x: 0, y: 0 };
+	/** setData has seen nodes once. */
+	private sawData = false;
+	/** The restored camera still has to be checked against the first data
+	 *  (waits for the canvas to have a size). */
+	private viewCheckPending = false;
 	private regionBuiltVersion = -1;
 	private frameCount = 0; // draw counter for the live-sim splat throttle
 	private labelLines = new Map<string, string[]>();
@@ -1013,6 +1128,7 @@ export class GraphCanvasRenderer {
 			const wx = (prevW / 2 - tx) / k;
 			const wy = (prevH / 2 - ty) / k;
 			this.syncSize();
+			this.dropEmptyCamera();
 			if (!this.hasFit) this.fit(); // first real size → fit once
 			else if (!this.userMoved && ((this.fitNarrow && this.viewW >= NARROW_VIEW) || this.insetsOverride !== null)) {
 				// The first fit happened in a narrow view (tiny k): refit now it widened.
@@ -1059,6 +1175,16 @@ export class GraphCanvasRenderer {
 			if (n.y > maxY) maxY = n.y;
 		}
 		this.worldBBox = { minX, maxX, minY, maxY };
+		// A restored camera that shows none of the nodes (the data moved
+		// since it was saved): frame the graph instead of a blank canvas.
+		// Checked on the first data only (a later refetch must not undo
+		// the user's own pan). No size yet → the ResizeObserver's
+		// first-size fit does it.
+		if (!this.sawData && data.nodes.length > 0) {
+			this.sawData = true;
+			this.viewCheckPending = this.hasFit;
+			this.dropEmptyCamera();
+		}
 		if (!this.hasFit && data.nodes.length > 0) this.fit();
 		// The camera may be user-restored (constructor initialCamera) — the
 		// gate's "1×" reference still needs the fresh bbox's fit zoom.
@@ -1073,7 +1199,6 @@ export class GraphCanvasRenderer {
 		this.simActive = false;
 		this.dragId = null;
 		this.simMoved = false;
-		this.simCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 		this.buildSim();
 		this.geoVersion++; // new data → rebuild world geometry
 		this.markDirty();
@@ -1106,16 +1231,17 @@ export class GraphCanvasRenderer {
 	/** Live-sim physics controls: rebuilds the sim from the CURRENT
 	 *  node positions (same node objects — x/y and any drag pin fx/fy
 	 *  survive; velocities restart clean, which reads as "re-relax with
-	 *  the new feel"). A mid-settle change re-anneals, which is the
-	 *  honest response to new physics. */
-	setPhysicsTuning(input: Partial<PhysicsTuning>): void {
+	 *  the new feel"). `reheat` re-anneals the layout: only for the
+	 *  user's own change (physicsReheat), never for mount or the saved
+	 *  settings arriving, because the re-anneal ends in a positions commit. */
+	setPhysicsTuning(input: Partial<PhysicsTuning>, options: { reheat?: boolean } = {}): void {
 		this.physicsTuning = sanitizePhysicsTuning(input);
 		this.buildSim();
-		// Reheat: a tuning change re-anneals the layout from its current
-		// state, so mode toggles (off/vertical/radial) visibly RE-FORM the
-		// graph instead of waiting for the next drag. Mid-drag is safe —
-		// buildSim preserved the pinned node's fx/fy.
-		if (this.sim && !this.layoutFrozen) {
+		// Reheat: a user's tuning change re-anneals the layout from its
+		// current state, so mode toggles (off/vertical/radial) visibly
+		// RE-FORM the graph instead of waiting for the next drag. Mid-drag
+		// is safe — buildSim preserved the pinned node's fx/fy.
+		if (options.reheat && this.sim && !this.layoutFrozen) {
 			this.sim.alpha(1);
 			this.simActive = true;
 		}
@@ -1244,6 +1370,25 @@ export class GraphCanvasRenderer {
 			this.zoomBehavior.transform,
 			zoomIdentity.translate(t.x, t.y).scale(t.k),
 		);
+	}
+
+	/** The restored camera shows none of the nodes (the data moved since it
+	 *  was saved): forget it, so the next fit frames the graph instead of
+	 *  opening on a blank canvas. Runs once, on the first data, as soon as
+	 *  the canvas has a size; a later refetch never undoes the user's pan. */
+	private dropEmptyCamera(): void {
+		if (!this.viewCheckPending || !this.data || !this.worldBBox) return;
+		const w = this.canvas.clientWidth;
+		const h = this.canvas.clientHeight;
+		if (w < 10 || h < 10) return; // the ResizeObserver retries
+		this.viewCheckPending = false;
+		// Pad: a disc plus a few wrapped label lines below it.
+		const s = this.settings ?? DEFAULT_RENDER_SETTINGS;
+		const pad = s.nodeSize + LABEL_GAP + 3 * s.labelSize * LABEL_LINE_HEIGHT;
+		if (cameraShowsNoNodes(this.worldBBox, pad, this.transform, w, h)) {
+			this.hasFit = false;
+			this.userMoved = false;
+		}
 	}
 
 	/** Refresh the label-gate's "1×" reference from the current bbox +
@@ -1875,31 +2020,7 @@ export class GraphCanvasRenderer {
 			this.simById = new Map();
 			return;
 		}
-		const t = this.physicsTuning;
-		this.sim = createGraphSimulation(data.nodes, data.edges, {
-			logicalEdges: data.logicalEdges,
-			impLinks: data.impLinks,
-			gravity: { x: this.simCenter.x, y: this.simCenter.y, strength: t.gravity },
-			alphaDecay: LIVE_ALPHA_DECAY,
-			velocityDecay: t.velocityDecay,
-			chargeStrength: t.chargeStrength,
-			linkStrength: t.linkStrength,
-			linkDistance: t.linkDistance,
-			clusterPull: (() => {
-				const pull = data.pullClusters ?? data.clusters;
-				return pull.length > 0 ? { clusters: pull, strength: t.clusterPull } : undefined;
-			})(),
-			depthAnchor:
-				t.depthMode === "off"
-					? undefined
-					: {
-							mode: t.depthMode,
-							strength: t.depthStrength,
-							spacing: t.depthSpacing,
-							baseRadius: t.depthBaseRadius,
-							center: this.simCenter,
-						},
-		});
+		this.sim = createGraphSimulation(data.nodes, data.edges, liveSimOptions(data, this.physicsTuning));
 		this.simById = new Map(data.nodes.map((n) => [n.id, n as LayoutNode]));
 		// Hygiene (2026-09-23 fix wave): a fresh sim starts at alpha 1 and
 		// never decays while stopped — so the first post-rebuild drag would

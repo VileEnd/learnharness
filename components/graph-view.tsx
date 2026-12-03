@@ -74,7 +74,7 @@ import { LearnerLegend } from "@/components/learner-legend";
 import { NodeCardBody, useCardPlacement, type CardSelection } from "@/components/graph-node-card";
 import { tokenHex } from "@/components/css-color";
 import { useLearnerSnapshot } from "@/components/use-learner-snapshot";
-import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, physicsReheat, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { UsageMonthControl, useUsageMonth } from "@/components/usage/month-pill.tsx";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -111,6 +111,7 @@ import {
 	fromSliderPosition,
 	labelZoomDisplay,
 	sanitizeRenderSettings,
+	type PhysicsTuning,
 	toOffSliderPosition,
 	toSliderPosition,
 } from "@/src/core";
@@ -661,8 +662,8 @@ function GraphSettingsControl({
 }
 
 /** Fetch the derived graph. A non-OK response is a failure, never a snapshot. */
-export async function loadGraphSnapshot(groupBy: string): Promise<GraphSnapshot> {
-	const res = await fetch(`/api/graph?groupBy=${groupBy}`);
+export async function loadGraphSnapshot(groupBy: string, signal?: AbortSignal): Promise<GraphSnapshot> {
+	const res = await fetch(`/api/graph?groupBy=${groupBy}`, { signal });
 	if (!res.ok) throw new Error(`The graph request failed (${res.status}).`);
 	return (await res.json()) as GraphSnapshot;
 }
@@ -895,6 +896,10 @@ export function GraphView({
 	// True once the initial GET settled — saves are held back until then,
 	// so merely mounting never PUTs defaults over the server copy.
 	const serverLoaded = useRef(false);
+	// The same, as state: the graph fetch waits for it, so the first
+	// request already carries the saved grouping (one /api/graph per open,
+	// not a default-grouping fetch raced by the saved one).
+	const [settingsReady, setSettingsReady] = useState(false);
 	const savePending = useRef(false);
 	const changeSettings = (update: (cur: RenderSettings) => RenderSettings) => {
 		userTouched.current = true;
@@ -908,7 +913,9 @@ export function GraphView({
 		}).catch((err) => console.error("[graph] settings save failed:", err));
 	};
 	useEffect(() => {
-		fetch("/api/graph/render-settings")
+		// Bounded: a stalled request falls back to the defaults, and the
+		// graph fetch (which waits for this) still goes out.
+		fetch("/api/graph/render-settings", { signal: AbortSignal.timeout(5000) })
 			.then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
 			.then((raw) => {
 				// Apply only if the user hasn't already moved a slider —
@@ -920,6 +927,7 @@ export function GraphView({
 			})
 			.finally(() => {
 				serverLoaded.current = true;
+				setSettingsReady(true);
 				// A change made during the fetch was held back — send now.
 				if (savePending.current) {
 					savePending.current = false;
@@ -980,23 +988,24 @@ export function GraphView({
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
 	useEffect(() => {
-		let cancelled = false;
+		// Wait for the saved settings: they carry the grouping.
+		if (!settingsReady) return;
+		const controller = new AbortController();
 		// The grouping rides the request, so a switch applies at once (the
-		// saved copy follows, debounced).
-		loadGraphSnapshot(settings.groupBy)
+		// saved copy follows, debounced). A superseded request is aborted.
+		loadGraphSnapshot(settings.groupBy, controller.signal)
 			.then((data) => {
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 				setSnapshot(data);
 				setLoadFailed(false);
 			})
 			.catch((err) => {
+				if (controller.signal.aborted) return;
 				console.error("[graph] fetch failed:", err);
-				if (!cancelled) setLoadFailed(true);
+				setLoadFailed(true);
 			});
-		return () => {
-			cancelled = true;
-		};
-	}, [refreshTick, settings.groupBy]);
+		return () => controller.abort();
+	}, [refreshTick, settings.groupBy, settingsReady]);
 
 	// Add documents (the document library's front door): the dialog checks
 	// the files by content, posts /api/documents/import, and nudges the
@@ -1352,10 +1361,17 @@ export function GraphView({
 	}, [regionTuning, isEmpty]);
 
 	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
-	// survive; a mid-settle change re-anneals, the honest response). Same
-	// isEmpty dep as Feed #4 — see there.
+	// survive). Same isEmpty dep as Feed #4 — see there. Only the user's
+	// own change re-runs the layout (physicsReheat): mount and the saved
+	// settings arriving just hand the renderer its tuning, because a re-run
+	// ends in PUT /api/graph/positions and opening the page writes nothing.
+	const appliedPhysics = useRef<{ renderer: GraphCanvasRenderer; tuning: PhysicsTuning } | null>(null);
 	useEffect(() => {
-		rendererRef.current?.setPhysicsTuning(physicsTuning);
+		const renderer = rendererRef.current;
+		if (!renderer) return;
+		const previous = appliedPhysics.current?.renderer === renderer ? appliedPhysics.current.tuning : null;
+		renderer.setPhysicsTuning(physicsTuning, { reheat: physicsReheat(previous, physicsTuning, userTouched.current) });
+		appliedPhysics.current = { renderer, tuning: physicsTuning };
 	}, [physicsTuning, isEmpty]);
 
 	// The open detail card's node keeps a persistent glow on the canvas
