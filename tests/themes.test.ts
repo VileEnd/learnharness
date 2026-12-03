@@ -195,6 +195,20 @@ describe("app/globals.css carries both palettes for the first frame", () => {
 		assert.match(GLOBALS, /&:is\(\[data-theme="default"\] \*\)/);
 		assert.match(GLOBALS, /@media not all and \(prefers-color-scheme: light\) \{\s*&:is\(\[data-theme="system"\] \*\)/);
 	});
+
+	it("the AI marker is the orange #d97757 on every theme, its chip ink 4.5:1 on it", () => {
+		const root = declarations(blockAfter(GLOBALS, ":root"));
+		assert.equal(root["--lh-ai"], "#d97757");
+		const ivory = declarations(blockAfter(GLOBALS, ':root[data-theme="ivory"]'));
+		assert.equal(ivory["--lh-ai"], undefined, "no theme overrides it");
+		assert.equal(ivory["--lh-ai-foreground"], undefined, "no theme overrides it");
+		assert.ok(contrast(root["--lh-ai-foreground"]!, root["--lh-ai"]!) >= 4.5);
+	});
+
+	it("the default border colour is in @layer base, so border-colour utilities win", () => {
+		assert.match(GLOBALS, /@layer base \{[^}]*::file-selector-button \{\s*border-color: var\(--color-border\);/);
+		assert.doesNotMatch(GLOBALS, /^\* \{\s*border-color/m);
+	});
 });
 
 describe("the choice", () => {
