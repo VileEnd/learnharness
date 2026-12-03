@@ -1528,7 +1528,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								});
 								// The layout ledger evolves with the merge (sync — the
 								// next snapshot fetch must already reflect the new nodes).
-								settleGraphLayout(graphStore);
+								// A batch that merged nothing leaves the graph as it was.
+								if (batchStats.nodes > 0 || (batchStats.chains ?? 0) > 0) settleGraphLayout(graphStore);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
 								);
@@ -1742,9 +1743,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								mergedStats.chains! += merged.chains ?? 0;
 								if (merged.droppedChains)
 									mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
-								// The layout ledger evolves with each merge — the next
-								// snapshot fetch reflects every finished chunk.
-								settleGraphLayout(graphStore);
 								console.info(`[extraction ${jobKey}] merged: ${merged.nodes} nodes, ${merged.chains ?? 0} chains`);
 								return merged;
 							});
@@ -1766,6 +1764,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					if (failure instanceof Error && failure.name === "AbortError") break;
 				}
 			}
+			// One layout pass for the whole run (it is a long synchronous
+			// computation): also after a partial or aborted run, for what merged.
+			if (mergedStats.nodes > 0 || (mergedStats.chains ?? 0) > 0) settleGraphLayout(graphStore);
 			const stats = aggregateJobs(id, settled);
 			// Completion is a chunk-status contract, never a node-count test.
 			// Zero findings (and an empty file after the readiness gate) are valid.

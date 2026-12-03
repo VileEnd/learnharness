@@ -2994,6 +2994,66 @@ describe("notes import completion and retry reliability", () => {
 		await make(ledgers).importNotes(input);
 	});
 
+	describe("layout settling", () => {
+		const counted = () => {
+			const ledgers = memoryLedgers();
+			const counter = { writes: 0 };
+			const graphStore: GraphStore = { ...ledgers, writePositions: (next) => { counter.writes++; ledgers.writePositions(next); } };
+			return { graphStore, counter };
+		};
+		const prop = (n: number) => ({
+			propositions: [{ id: `p${n}`, name: `Concept ${n}`, statement: `Statement number ${n} holds.`, aliases: [] }],
+			chains: [],
+		});
+		// engineFor runs per chunk, so the call count lives outside the engine.
+		const perCall = (failSecond: boolean) => {
+			let calls = 0;
+			return () => {
+				const n = ++calls;
+				return fauxEngine([() => {
+					if (failSecond && n === 2) throw new Error("synthetic failed chunk");
+					return fauxAssistantMessage([fauxToolCall("submit_findings", prop(n))], { stopReason: "toolUse" });
+				}]);
+			};
+		};
+		const lines = { filePath: "layout.md", text: "first chunk\nsecond chunk" };
+
+		it("a multi-chunk notes import settles the layout once", async () => {
+			const { graphStore, counter } = counted();
+			const extractor = perCall(false);
+			const pipeline = createExtractionPipeline({
+				chatStore, graphStore, getChunkTokens: () => 1,
+				engineFor: (role) => role === "auditor" ? submitModel("submit_review", { links: [] }) : extractor(),
+			});
+			await pipeline.importNotes(lines);
+			assert.equal(graphStore.readNodes().length, 2);
+			assert.equal(counter.writes, 1);
+		});
+
+		it("a notes import whose second chunk fails still settles once for what merged", async () => {
+			const { graphStore, counter } = counted();
+			const extractor = perCall(true);
+			const pipeline = createExtractionPipeline({
+				chatStore, graphStore, getChunkTokens: () => 1,
+				engineFor: (role) => role === "auditor" ? submitModel("submit_review", { links: [] }) : extractor(),
+			});
+			await assert.rejects(pipeline.importNotes(lines), incomplete("partial", 1));
+			assert.equal(counter.writes, 1);
+		});
+
+		it("a chat batch that merges nothing does not touch the layout", async () => {
+			const { graphStore, counter } = counted();
+			const { chatId } = fixtureChat();
+			const pipeline = createExtractionPipeline({
+				chatStore, graphStore,
+				extractor: submitModel("submit_findings", { propositions: [], chains: [] }),
+				auditor: submitModel("submit_review", { links: [] }),
+			});
+			await pipeline.runExtraction(chatId);
+			assert.equal(counter.writes, 0);
+		});
+	});
+
 	it("source-upsert failure is typed and releases exclusion for retry", async () => {
 		const ledgers = memoryLedgers();
 		await assert.rejects(make({ ...ledgers, upsertSource: () => { throw new Error("synthetic metadata failure"); } }).importNotes(input), incomplete("failed", 0));
