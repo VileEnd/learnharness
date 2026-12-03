@@ -26,6 +26,8 @@ const importRoute = await import("../app/api/documents/import/route.ts");
 const listRoute = await import("../app/api/documents/route.ts");
 const oneRoute = await import("../app/api/documents/[id]/route.ts");
 const estimateRoute = await import("../app/api/documents/estimate/route.ts");
+const { NotesImportError } = await import("../src/agent/subagents/extraction.ts");
+const { ProviderKeyRejectedError } = await import("../src/core/settings.ts");
 import type { OcrClient, OcrJob } from "../src/server/ocr-client.ts";
 import type { NotesImportInput } from "../src/agent/subagents/extraction.ts";
 
@@ -37,14 +39,18 @@ const prose = (n: number, salt = "") => Array.from({ length: n }, (_, i) => `ter
 const md = (name: string, text: string) => ({ name, bytes: bytes(text) });
 const pdf = (name: string, salt: string) => ({ name, bytes: bytes(`%PDF-1.7 ${salt}`) });
 
-function harness(over: { ocr?: Partial<OcrClient>; describe?: (text: string) => Promise<{ title: string; summary: string; topics: string[] }> } = {}) {
+function harness(over: {
+	ocr?: Partial<OcrClient>;
+	describe?: (text: string) => Promise<{ title: string; summary: string; topics: string[] }>;
+	importNotes?: (input: NotesImportInput) => Promise<{ nodes: number; chains: number }>;
+} = {}) {
 	const extracted: NotesImportInput[] = [];
 	const described: string[] = [];
 	const pushed: unknown[] = [];
 	const unconfigured = createOcrClient({ baseUrl: () => undefined });
 	const service = createDocumentService({
 		store: documentStore,
-		importNotes: async (input) => { extracted.push(input); return { nodes: 1, chains: 0 }; },
+		importNotes: async (input) => { extracted.push(input); return over.importNotes ? over.importNotes(input) : { nodes: 1, chains: 0 }; },
 		describe: over.describe ?? (async (text) => { described.push(text); return { title: "Described title", summary: "sum", topics: ["Topic A", "topic a"] }; }),
 		ocr: { ...unconfigured, ...over.ocr } as OcrClient,
 		notify: (e) => { pushed.push(e); },
@@ -176,6 +182,48 @@ describe("pdf", () => {
 
 		const [again] = await service.check([file]);
 		assert.deepEqual([again!.kind, again!.verdict.status, again!.verdict.of?.id], ["pdf", "duplicate", t!.docId]);
+	});
+
+	it("a PDF import keeps the uploaded original beside its text", async () => {
+		const side = sidecar(ocrMarkdown("Kept original", prose(100)));
+		const { service } = harness({ ocr: side.ocr });
+		const file = pdf("keep.pdf", "orig1");
+		const [t] = await service.importFiles([file]);
+		await t!.completion!;
+		const stored = fs.readFileSync(path.join(TMP_DATA, "documents", t!.docId!, "original.pdf"));
+		assert.deepEqual(new Uint8Array(stored), file.bytes);
+	});
+
+	it("a text Replace of a scanned document drops its original, which no longer matches the text", async () => {
+		const side = sidecar(ocrMarkdown("Kept original", prose(100)));
+		const { service } = harness({ ocr: side.ocr });
+		const [t] = await service.importFiles([pdf("keep.pdf", "orig2")]);
+		await t!.completion!;
+		const [r] = await service.importFiles([md("keep.md", `# Kept original\n${prose(100)}\nmore`)], ["replace"]);
+		assert.equal(r!.docId, t!.docId);
+		await r!.completion!;
+		assert.equal(fs.existsSync(path.join(TMP_DATA, "documents", t!.docId!, "original.pdf")), false);
+	});
+
+	it("a text import writes no original", async () => {
+		const { service } = harness();
+		const [t] = await service.importFiles([md("plain.md", `# Plain\n\n${prose(120)}`)]);
+		await t!.completion!;
+		assert.equal(fs.existsSync(path.join(TMP_DATA, "documents", t!.docId!, "original.pdf")), false);
+	});
+
+	it("a rejected key's push says where to fix it; only a failed extraction adds the re-extract step", async () => {
+		const rejected = new ProviderKeyRejectedError("anthropic");
+		const scanned = sidecar(`<!-- page 1 -->\n# Untitled\n${prose(100)}`);
+		const describing = harness({ ocr: scanned.ocr, describe: async () => { throw rejected; } });
+		const [t] = await describing.service.importFiles([pdf("k.pdf", "key1")]);
+		await t!.completion!;
+		assert.deepEqual(describing.pushed.map((e) => (e as { reason?: string }).reason), ["The Anthropic API key was rejected. Update it in Settings → Providers."]);
+
+		const extracting = harness({ importNotes: async () => { throw new NotesImportError("failed", { nodes: 0, chains: 0 }, rejected.forExtraction(), { cause: rejected }); } });
+		const [m] = await extracting.service.importFiles([md("k.md", `# Key\n\n${prose(120, "k")}`)]);
+		await m!.completion!;
+		assert.deepEqual(extracting.pushed.map((e) => (e as { reason?: string }).reason), ["The Anthropic API key was rejected. Update it in Settings → Providers, then re-extract."]);
 	});
 
 	it("a scan whose text duplicates another document is skipped unless replace / new was chosen", async () => {

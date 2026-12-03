@@ -20,7 +20,7 @@ const { documentStore } = await import("../src/store/documents.ts");
 const { createOcrClient } = await import("../src/server/ocr-client.ts");
 const { NotesImportError } = await import("../src/agent/subagents/extraction.ts");
 const { fingerprint } = await import("../src/core/documents.ts");
-const { retireSource, deleteChatTraces, deleteSource } = await import("../src/core/graph-deletion.ts");
+const { retireSource, deleteChatTraces, deleteSource, discardSource } = await import("../src/core/graph-deletion.ts");
 const { extraction } = await import("../src/server/chat-handler.ts");
 const { stores } = await import("../src/server/stores.ts");
 const rebuildRoute = await import("../app/api/documents/[id]/rebuild/route.ts");
@@ -82,6 +82,7 @@ function harness(over: {
 	const retired: [string, string][] = [];
 	const sourceWhenRetired: (string | undefined)[] = [];
 	const events = { rebuilt: 0 };
+	const pushed: { label: string; reason?: string }[] = [];
 	const graph = memoryGraphStore();
 	for (let i = 0; i < (over.oldConcepts ?? 0); i++) graph.appendNode(node(`old_${i}`, OLD_SOURCE));
 	const service = createDocumentService({
@@ -96,20 +97,21 @@ function harness(over: {
 		},
 		describe: over.describe ?? (async () => ({ title: "Described", summary: "s", topics: ["OS"] })),
 		ocr: createOcrClient({ baseUrl: () => undefined }),
-		notify: () => {},
+		notify: (event) => void pushed.push(event as { label: string; reason?: string }),
 		retireSource: (oldId, newId) => {
 			retired.push([oldId, newId]);
 			sourceWhenRetired.push(documentStore.getMeta(OLD_ID)?.sourceId);
 			retireSource(graph, oldId, newId);
 		},
 		deleteSource: (id) => void deleteSource(graph, id),
+		discardSource: (id, keeperId) => void discardSource(graph, id, keeperId),
 		extractionBusy: over.extractionBusy,
 		sourceBusy: over.sourceBusy,
 		onRebuilt: () => void events.rebuilt++,
 		chunkTokens: over.chunkTokens,
 		pollMs: 0,
 	});
-	return { service, extracted, retired, sourceWhenRetired, events, graph };
+	return { service, extracted, retired, sourceWhenRetired, events, graph, pushed };
 }
 
 const started = (ticket: ReturnType<ReturnType<typeof harness>["service"]["rebuild"]>) => {
@@ -120,7 +122,7 @@ const started = (ticket: ReturnType<ReturnType<typeof harness>["service"]["rebui
 describe("importing a .nw file", () => {
 	const file = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) });
 
-	it("is stored converted, with real sections, and needs no rebuild", async () => {
+	it("is stored converted, with real sections, and is offered a re-extraction from its text", async () => {
 		const { service, extracted } = harness();
 		const [ticket] = await service.importFiles([file("book.nw", nw())]);
 		await ticket!.completion;
@@ -130,7 +132,7 @@ describe("importing a .nw file", () => {
 		assert.deepEqual(found.meta.sections.map((s) => s.headingPath), [["Memory"]]);
 		assert.equal(extracted.length, 1);
 		assert.equal(extracted[0]!.id, ticket!.docId);
-		assert.equal(found.rebuild, undefined);
+		assert.deepEqual(found.rebuild, { chunks: 1, kind: "text" });
 	});
 
 	it("a second upload of the same file is a duplicate", async () => {
@@ -152,7 +154,7 @@ describe("importing a .nw file", () => {
 describe("offering a rebuild", () => {
 	it("an old .nw import is offered one, sized in extraction chunks", () => {
 		seedOldImport();
-		assert.deepEqual(harness().service.get(OLD_ID)!.rebuild, { chunks: 1 });
+		assert.deepEqual(harness().service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "noweb" });
 	});
 
 	it("the offer is sized with the chunk budget from Settings, not the factory value", () => {
@@ -160,14 +162,43 @@ describe("offering a rebuild", () => {
 		assert.ok(harness({ chunkTokens: () => 10 }).service.get(OLD_ID)!.rebuild!.chunks > 1);
 	});
 
-	it("any other document is not, and refuses one", () => {
+	it("any other document is offered a re-extraction from its stored text", async () => {
 		seedOldImport(nw(), "notes.md");
-		const { service, extracted } = harness();
-		assert.equal(service.get(OLD_ID)!.rebuild, undefined);
-		const ticket = service.rebuild(OLD_ID);
-		assert.ok(!ticket.ok);
-		assert.equal(ticket.code, "not_rebuildable");
-		assert.equal(extracted.length, 0);
+		const { service, extracted, retired } = harness({ oldConcepts: 2, finds: 2 });
+		assert.deepEqual(service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "text" });
+		await started(service.rebuild(OLD_ID)).completion;
+		assert.equal(extracted.length, 1);
+		assert.notEqual(extracted[0]!.id, OLD_SOURCE);
+		assert.deepEqual(retired.map(([oldId]) => oldId), [OLD_SOURCE]);
+	});
+
+	it("a re-extraction from the stored text replaces the old concepts even when it keeps far fewer", async () => {
+		seedOldImport(nw(), "notes.md");
+		const { service, extracted, retired } = harness({ oldConcepts: 8, finds: 1 });
+		assert.equal((await started(service.rebuild(OLD_ID)).completion).ok, true);
+		assert.deepEqual(retired, [[OLD_SOURCE, extracted[0]!.id]]);
+		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, extracted[0]!.id);
+	});
+
+	it("a re-extraction from the stored text that finds no concepts replaces the old ones too", async () => {
+		seedOldImport(nw(), "notes.md");
+		const { service, extracted, retired } = harness({ oldConcepts: 8, finds: 0 });
+		assert.equal((await started(service.rebuild(OLD_ID)).completion).ok, true);
+		assert.deepEqual(retired, [[OLD_SOURCE, extracted[0]!.id]]);
+		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, extracted[0]!.id);
+	});
+
+	it("a second request while one runs is refused as busy", async () => {
+		seedOldImport(nw(), "notes.md");
+		let finish!: (stats: EmissionStats) => void;
+		const { service } = harness({ importNotes: () => new Promise<EmissionStats>((resolve) => (finish = resolve)) });
+		const first = started(service.rebuild(OLD_ID));
+		const second = service.rebuild(OLD_ID);
+		assert.ok(!second.ok);
+		assert.equal(second.code, "busy");
+		await new Promise((resolve) => setImmediate(resolve));
+		finish({ nodes: 0, chains: 0 });
+		await first.completion;
 	});
 
 	it("an unknown document is not found", () => {
@@ -212,14 +243,11 @@ describe("rebuilding", () => {
 		assert.equal(events.rebuilt, 1);
 	});
 
-	it("once done it is not offered again", async () => {
+	it("once converted it is offered a re-extraction from its text", async () => {
 		seedOldImport();
 		const { service } = harness();
 		await started(service.rebuild(OLD_ID)).completion;
-		assert.equal(service.get(OLD_ID)!.rebuild, undefined);
-		const again = service.rebuild(OLD_ID);
-		assert.ok(!again.ok);
-		assert.equal(again.code, "not_rebuildable");
+		assert.deepEqual(service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "text" });
 	});
 
 	it("a failed run gives up nothing, and a retry continues under the same source", async () => {
@@ -235,7 +263,7 @@ describe("rebuilding", () => {
 		assert.equal(failing.events.rebuilt, 0);
 		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
 		assert.ok(documentStore.readMarkdown(OLD_ID)!.startsWith("# Memory"), "the converted text stays");
-		assert.deepEqual(failing.service.get(OLD_ID)!.rebuild, { chunks: 1 }, "it can be retried");
+		assert.deepEqual(failing.service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "text" }, "it can be retried, from the text converted already");
 
 		const retry = harness();
 		await started(retry.service.rebuild(OLD_ID)).completion;
@@ -252,14 +280,16 @@ describe("rebuilding", () => {
 		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
 	});
 
-	it("a run that found far fewer concepts than the document had removes nothing", async () => {
+	it("a .nw rebuild that found far fewer concepts than the document had removes nothing, leaves nothing and says why", async () => {
 		seedOldImport();
-		const { service, retired } = harness({ oldConcepts: 40, finds: 3 });
+		const { service, retired, graph, pushed } = harness({ oldConcepts: 40, finds: 3 });
 		const done = await started(service.rebuild(OLD_ID)).completion;
 		assert.equal(done.ok, false);
 		assert.match(done.error!, /only 3 concepts.*had 40/);
 		assert.equal(retired.length, 0);
 		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
+		assert.ok(graph.readNodes().every((n) => n.id.startsWith("old_")), "the refused run's concepts are gone");
+		assert.deepEqual(pushed, [{ kind: "extraction", label: "The Book", status: "error", reason: done.error }]);
 	});
 
 	it("concepts the new run matched to existing ones count as found", async () => {
@@ -351,6 +381,68 @@ describe("retireSource", () => {
 	});
 });
 
+describe("discardSource", () => {
+	it("removes what only the refused source fed, strips it from shared concepts, carries no chain over, and moves its usage", () => {
+		const graph = memoryGraphStore();
+		graph.upsertSource({ id: "kept", filePath: "t", importedAt: AT });
+		graph.upsertSource({ id: "refused", filePath: "t", importedAt: AT });
+		const usage = { startedAt: 1, at: AT, durationMs: 5 } as ExtractionRunUsage;
+		graph.appendSourceUsage("refused", usage);
+		for (const id of ["a", "b"]) {
+			graph.appendNode(node(id, "kept"));
+			graph.appendNode(node(id, "refused"));
+		}
+		graph.appendNode(node("only_refused", "refused"));
+		graph.appendChain({ id: "arg_1", premises: ["a"], conclusion: "b", createdAt: AT, provenance: [{ chatId: "refused", messageId: "m1" }] });
+
+		discardSource(graph, "refused", "kept");
+
+		assert.deepEqual(ids(graph), ["a", "b"]);
+		assert.deepEqual(graph.readNodes().flatMap((n) => n.provenance.map((p) => p.chatId)), ["kept", "kept"]);
+		assert.deepEqual(graph.readChains(), []);
+		assert.deepEqual(graph.readSources().map((s) => s.id), ["kept"]);
+		assert.deepEqual(graph.readSources()[0]!.extractions, [usage], "what was spent still counts");
+	});
+});
+
+describe("retireSource keeps connections", () => {
+	it("keeps the old source's chains between surviving concepts, under the new source", () => {
+		const graph = memoryGraphStore();
+		graph.upsertSource({ id: "old", filePath: "t", importedAt: AT });
+		graph.upsertSource({ id: "new", filePath: "t", importedAt: AT });
+		graph.appendNode(node("a", "old"));
+		graph.appendNode(node("a", "new"));
+		graph.appendNode(node("b", "old"));
+		graph.appendNode(node("b", "other"));
+		graph.appendNode(node("dead", "old"));
+		const chain = (id: string, premises: string[], conclusion: string, ...chats: string[]) => ({
+			id,
+			premises,
+			conclusion,
+			createdAt: AT,
+			provenance: chats.map((chatId) => ({ chatId, messageId: "m1" })),
+		});
+		graph.appendNode(node("a", "chatA"));
+		graph.appendChain(chain("arg_1", ["a"], "b", "old"));
+		graph.appendChain(chain("arg_2", ["dead"], "a", "old"));
+		graph.appendChain(chain("arg_3", ["b"], "a", "old"));
+		graph.appendChain(chain("arg_3", ["b"], "a", "new"));
+		graph.appendChain(chain("arg_4", ["b"], "b2", "old"));
+		graph.appendChain(chain("arg_4", ["b"], "b2", "chatA"));
+		graph.appendNode(node("b2", "old"));
+		graph.appendNode(node("b2", "other"));
+
+		retireSource(graph, "old", "new");
+
+		const chains = graph.readChains();
+		const points = (id: string) => chains.filter((c) => c.id === id).flatMap((c) => c.provenance.map((p) => p.chatId));
+		assert.deepEqual(points("arg_1"), ["new"], "old-only chain is re-attributed");
+		assert.deepEqual(points("arg_2"), [], "a chain through a dead concept is gone");
+		assert.deepEqual(points("arg_3"), ["new"], "one line only, no duplicate");
+		assert.deepEqual(points("arg_4"), ["chatA"], "a shared chain gains no new provenance");
+	});
+});
+
 describe("provenance-free nodes survive a source deletion", () => {
 	const legacy = (id: string): GraphNode => ({ ...node(id, "x"), provenance: [] });
 	const seeded = () => {
@@ -387,10 +479,25 @@ describe("POST /api/documents/[id]/rebuild", () => {
 		extraction.importNotes = original;
 	});
 
-	it("answers 404 for an unknown document and 409 for one it cannot rebuild", async () => {
+	it("answers 404 for an unknown document and 409 while it is being rebuilt", async () => {
 		assert.equal((await post("doc_ffffffffffff")).status, 404);
-		seedOldImport(nw(), "notes.md");
-		assert.equal((await post(OLD_ID)).status, 409);
+		seedOldImport();
+		let finish!: (stats: EmissionStats) => void;
+		extraction.importNotes = (input) =>
+			new Promise<EmissionStats>((resolve) => {
+				stores.graphStore.appendNode(node("route_done", input.id!));
+				finish = resolve;
+			});
+		assert.equal((await post(OLD_ID)).status, 202);
+		const again = await post(OLD_ID);
+		assert.equal(again.status, 409);
+		assert.equal(((await again.json()) as { code?: string }).code, "busy");
+		for (let i = 0; i < 100 && !finish; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+		finish({ nodes: 1, chains: 0 });
+		for (let i = 0; i < 100 && documentStore.getMeta(OLD_ID)!.sourceId === OLD_SOURCE; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		assert.notEqual(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
 	});
 
 	it("answers 202 at once; the work carries on and finishes in the background", async () => {
@@ -456,6 +563,22 @@ describe("replacing a document", () => {
 		await again!.completion;
 		assert.notEqual(documentStore.getMeta(first!.docId!)!.sourceId, oldSource);
 		assert.deepEqual(ids(h.graph), ["kept"]);
+	});
+
+	it("a replace that found under a quarter of the concepts is refused and leaves nothing behind", async () => {
+		const old = Array.from({ length: 12 }, (_, i) => `c${i}`);
+		const h = finding((call) => (call === 0 ? old : ["c0", "only_new"]));
+		const [first] = await h.service.importFiles([file("a.md", note("a"))]);
+		await first!.completion;
+		const oldSource = documentStore.getMeta(first!.docId!)!.sourceId;
+		const [second] = await h.service.importFiles([file("b.md", edited(note("a")))], ["replace"]);
+		const done = (await second!.completion)!;
+		assert.equal(done.ok, false);
+		assert.equal(documentStore.getMeta(first!.docId!)!.sourceId, oldSource);
+		assert.deepEqual(ids(h.graph), [...old].sort());
+		assert.deepEqual(h.graph.readNodes().flatMap((n) => n.provenance.map((p) => p.chatId)), Array(12).fill(oldSource));
+		assert.deepEqual(h.graph.readSources().map((s) => s.id), [oldSource]);
+		assert.match(h.pushed.at(-1)!.reason!, /only 2 concepts where this document had 12/);
 	});
 
 	it("a failed run removes nothing", async () => {

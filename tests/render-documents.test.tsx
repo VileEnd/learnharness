@@ -123,13 +123,13 @@ describe("Documents library", () => {
 
 describe("Rebuilding from the reader", () => {
 	const panel = (phase: RebuildPhase, error?: string) =>
-		renderToStaticMarkup(createElement(RebuildPanel, { chunks: 118, phase, error, onAsk: () => {}, onConfirm: () => {}, onCancel: () => {} }));
+		renderToStaticMarkup(createElement(RebuildPanel, { chunks: 118, kind: "noweb", phase, error, onAsk: () => {}, onConfirm: () => {}, onCancel: () => {} }));
 
 	it("only a document that can be rebuilt shows the panel", () => {
-		const reader = (rebuild?: { chunks: number }) =>
+		const reader = (rebuild?: { chunks: number; kind: "noweb" | "text" }) =>
 			renderToStaticMarkup(createElement(DocumentReaderBody, { meta: doc(), markdown: "# x", rebuild }));
 		assert.ok(!reader().includes("Rebuild index"));
-		assert.ok(reader({ chunks: 3 }).includes("Rebuild index"));
+		assert.ok(reader({ chunks: 3, kind: "noweb" }).includes("Rebuild index"));
 	});
 
 	it("asks first, naming the model calls and that old concepts stay until it succeeds", () => {
@@ -139,6 +139,23 @@ describe("Rebuilding from the reader", () => {
 		assert.ok(asking.includes("at least 236 model calls"));
 		assert.ok(asking.includes("current concepts stay"));
 		assert.ok(asking.includes("Start rebuild"));
+	});
+
+	it("offers a plain document a re-extraction from its stored text", () => {
+		const idle = renderToStaticMarkup(
+			createElement(RebuildPanel, { chunks: 4, kind: "text", phase: "idle", onAsk: () => {}, onConfirm: () => {}, onCancel: () => {} }),
+		);
+		assert.ok(idle.includes("Re-extract this document&#x27;s concepts from its stored text (no upload, no new scan)."));
+		assert.ok(idle.includes("Re-extract concepts…"));
+		assert.ok(!idle.includes("Rebuild index"));
+	});
+
+	it("a re-extraction's confirm button says Re-extract", () => {
+		const asking = renderToStaticMarkup(
+			createElement(RebuildPanel, { chunks: 4, kind: "text", phase: "confirm", onAsk: () => {}, onConfirm: () => {}, onCancel: () => {} }),
+		);
+		assert.ok(asking.includes(">Re-extract</button>"));
+		assert.ok(!asking.includes("Start rebuild"));
 	});
 
 	it("says where to follow it once started, and shows a refusal", () => {

@@ -60,9 +60,11 @@ import {
 	NOTES_PREAMBLE,
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
+	DOCUMENT_EXTRACTOR_INSTRUCTIONS,
+	EXERCISE_RULE,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
-import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
+import { isKeyRejectionMessage, keyRejectionOf, ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { subscribe } from "../src/core/events.ts";
@@ -81,6 +83,14 @@ function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 	faux.setResponses(steps);
 	return { model: faux.getModel(), streamFn: faux.streamSimple };
 }
+
+/** A provider's answer to a revoked key. */
+const REJECTED = {
+	...fauxAssistantMessage(""),
+	stopReason: "error" as const,
+	errorMessage: '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+	content: [],
+};
 
 /** An in-memory GraphStore (core/ports.ts) — this suite never touches data/graph. */
 function memoryLedgers() {
@@ -1181,6 +1191,37 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		await runs.run();
 		assert.ok(runs.extractorCalls > afterExplicit, "the explicit run reset the count, so the next automatic run tries too");
 		assert.equal(runs.ledgers.readCoverage().some((row) => row.chatId === chatId), false, "nothing was checkpointed");
+	});
+
+	it("a rejected key stops a chat run at its first batch, reports once with the reason, and counts toward the skip limit", async () => {
+		const { chatId } = chunkyChat(); // 2 batches at the 4096 override
+		let extractorCalls = 0;
+		const views: string[] = [];
+		const reports: Array<{ status: string; reason?: string }> = [];
+		const run = () => createExtractionPipeline({
+			chatStore,
+			graphStore: memoryLedgers(),
+			extractor: fauxEngine([(context) => { extractorCalls++; views.push(capturedView(context)); return REJECTED; }]),
+			auditor: silentModel(),
+			getChunkTokens: () => 4096,
+			onRunFinished: (r) => reports.push(r),
+		}).runExtraction(chatId);
+
+		await assert.rejects(run(), (error) => {
+			assert.ok(keyRejectionOf(error));
+			return true;
+		});
+		assert.equal(extractorCalls, 1, "the second batch never starts");
+		assert.equal(reports.length, 1);
+		assert.match(reports[0]!.reason!, /then re-extract\.$/);
+
+		for (let i = 0; i < 2; i++) await assert.rejects(run());
+		const billed = extractorCalls;
+		assert.equal(billed, 3);
+		await run().catch(() => {});
+		// Batch 1 now sits out; only the never-tried batch 2 reaches the model (and stops the run).
+		assert.equal(extractorCalls, billed + 1);
+		assert.ok(!views.at(-1)!.includes("TEACHER [a1]"), "after MAX_BATCH_FAILURES rejections an automatic run skips the first batch");
 	});
 
 	it("a skipped batch whose fingerprint changes starts a fresh count", async () => {
@@ -2881,6 +2922,45 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
 	});
 
+	it("a rejected key stops a notes import at the first chunk and names the reason", async () => {
+		const ledgers = memoryLedgers();
+		const runs: Array<{ label: string; status: string; reason?: string }> = [];
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			onRunFinished: (r) => runs.push(r),
+			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : fauxEngine([() => { calls++; return REJECTED; }]),
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), (error) => {
+			assert.ok(error instanceof NotesImportError);
+			assert.match(error.message, /API key was rejected/);
+			assert.ok(keyRejectionOf(error));
+			return true;
+		});
+		assert.equal(calls, 1);
+		assert.equal(runs.length, 1);
+		assert.equal(runs[0]!.status, "error");
+		assert.match(runs[0]!.reason!, /API key was rejected\. Update it in Settings → Providers, then re-extract\.$/);
+	});
+
+	it("isKeyRejectionMessage tells a refused key from other provider errors", () => {
+		assert.equal(isKeyRejectionMessage(REJECTED.errorMessage), true);
+		assert.equal(isKeyRejectionMessage('403 {"type":"error","error":{"type":"permission_error","message":"nope"}}'), true);
+		assert.equal(isKeyRejectionMessage("403 Forbidden"), false);
+		assert.equal(isKeyRejectionMessage("upstream said 401 once"), false);
+	});
+
+	it("a key rejected by the auditor stops the run too", async () => {
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			engineFor: (role) => role === "auditor" ? fauxEngine([() => { calls++; return REJECTED; }]) : submitModel("submit_findings", NOTES_FINDINGS),
+		});
+		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), /API key was rejected/);
+		assert.equal(calls, 1);
+	});
+
 	for (const abortAt of [1, 2]) it(`abort in chunk ${abortAt} survives a usage-persistence error and stops later chunks`, async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
@@ -2992,6 +3072,75 @@ describe("notes import completion and retry reliability", () => {
 		await make(ledgers).importNotes(input);
 	});
 
+	describe("layout settling", () => {
+		const counted = () => {
+			const ledgers = memoryLedgers();
+			const counter = { writes: 0 };
+			const graphStore: GraphStore = { ...ledgers, writePositions: (next) => { counter.writes++; ledgers.writePositions(next); } };
+			return { graphStore, counter };
+		};
+		const prop = (n: number) => ({
+			propositions: [{ id: `p${n}`, name: `Concept ${n}`, statement: `Statement number ${n} holds.`, aliases: [] }],
+			chains: [],
+		});
+		// engineFor runs per chunk, so the call count lives outside the engine.
+		const perCall = (failSecond: boolean) => {
+			let calls = 0;
+			return () => {
+				const n = ++calls;
+				return fauxEngine([() => {
+					if (failSecond && n === 2) throw new Error("synthetic failed chunk");
+					return fauxAssistantMessage([fauxToolCall("submit_findings", prop(n))], { stopReason: "toolUse" });
+				}]);
+			};
+		};
+		const lines = { filePath: "layout.md", text: "first chunk\nsecond chunk" };
+
+		it("a multi-chunk notes import settles the layout once", async () => {
+			const { graphStore, counter } = counted();
+			const extractor = perCall(false);
+			const pipeline = createExtractionPipeline({
+				chatStore, graphStore, getChunkTokens: () => 1,
+				engineFor: (role) => role === "auditor" ? submitModel("submit_review", { links: [] }) : extractor(),
+			});
+			await pipeline.importNotes(lines);
+			assert.equal(graphStore.readNodes().length, 2);
+			assert.equal(counter.writes, 1);
+		});
+
+		it("a notes import whose second chunk fails still settles once for what merged", async () => {
+			const { graphStore, counter } = counted();
+			const extractor = perCall(true);
+			const pipeline = createExtractionPipeline({
+				chatStore, graphStore, getChunkTokens: () => 1,
+				engineFor: (role) => role === "auditor" ? submitModel("submit_review", { links: [] }) : extractor(),
+			});
+			await assert.rejects(pipeline.importNotes(lines), incomplete("partial", 1));
+			assert.equal(counter.writes, 1);
+		});
+
+		it("a chat batch that merges nothing does not touch the layout", async () => {
+			const { graphStore, counter } = counted();
+			const { chatId } = fixtureChat();
+			graphStore.appendNode({
+				id: "n_existing", name: "Derivative", statement: "Derivatives measure rates of change",
+				aliases: [], createdAt: "2026-08-01T00:00:00.000Z", provenance: [],
+			});
+			const pipeline = createExtractionPipeline({
+				chatStore, graphStore,
+				extractor: submitModel("submit_findings", { propositions: [{ ...FINDINGS.propositions[0]!, id: "p1" }], chains: [] }),
+				auditor: submitModel("submit_review", { links: [{ id: "p1", linkTo: "n_existing" }] }),
+			});
+			const stats = await pipeline.runExtraction(chatId);
+			assert.deepEqual(stats, { nodes: 0, chains: 0 });
+			assert.ok(
+				graphStore.readNodes().some((n) => n.id === "n_existing" && n.provenance.some((pt) => pt.chatId === chatId)),
+				"the merge ran: the link appended provenance",
+			);
+			assert.equal(counter.writes, 0);
+		});
+	});
+
 	it("source-upsert failure is typed and releases exclusion for retry", async () => {
 		const ledgers = memoryLedgers();
 		await assert.rejects(make({ ...ledgers, upsertSource: () => { throw new Error("synthetic metadata failure"); } }).importNotes(input), incomplete("failed", 0));
@@ -3005,6 +3154,16 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources().length, 1);
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
 		assert.equal(ledgers.readNodes().length, 2);
+	});
+});
+
+describe("exercise rule", () => {
+	it("document and notes prompts carry the exercise rule; the session prompt does not", () => {
+		assert.ok(DOCUMENT_EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
+		assert.ok(NOTES_EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
+		assert.ok(!EXTRACTOR_INSTRUCTIONS.includes(EXERCISE_RULE));
+		assert.match(EXERCISE_RULE, /never solve/i);
+		assert.ok(!EXERCISE_RULE.includes("topics"));
 	});
 });
 

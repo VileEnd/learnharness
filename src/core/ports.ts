@@ -380,6 +380,12 @@ export interface DocumentStore {
 	readMarkdown(id: string): string | null;
 	/** Create or replace a document (same id = same document). */
 	save(meta: DocumentMeta, markdown: string): void;
+	/** Keep the uploaded file beside the text (`original.pdf`; atomic,
+	 *  overwritten on replace, removed with the document). */
+	saveOriginal(id: string, bytes: Uint8Array, ext: "pdf"): void;
+	/** Drop the kept original (a text file replaced the document, so it no
+	 *  longer matches the text); a no-op when there is none. */
+	removeOriginal(id: string): void;
 	/** Remove a document entirely (false when unknown). */
 	remove(id: string): boolean;
 	/** The stored embeddings (vectors.f32 + chunks.json), or null when absent,

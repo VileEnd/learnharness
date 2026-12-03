@@ -7,11 +7,12 @@
  * of lines, so chunks are built from WHOLE sections:
  *
  *   - greedy fill: sections join the current chunk while it stays within
- *     the token budget;
+ *     the token budget, across headings of any level (OCR'd slide decks make
+ *     every slide a top-level heading; one chunk per heading would mean
+ *     hundreds of tiny chunks);
  *   - a section larger than the budget is split by paragraphs (then lines);
- *     its pieces keep the section's id;
- *   - a chunk never spans two top-level headings (headingPath[0]): a new
- *     chapter always starts a new chunk, however small the last one was.
+ *     its pieces keep the section's id and ride alone (never packed with
+ *     other sections).
  *
  * Each chunk carries the header the extractor sees: the document TITLE,
  * the heading path and pages, the document's TOPICS, and the section ids it
@@ -113,10 +114,9 @@ export function chunkDocument(text: string, sections: readonly DocumentSection[]
 		current = [];
 	};
 	const sizeOf = (ps: readonly Piece[]) => tokens(ps.map((p) => `[section ${p.section.id}]\n${p.text}`).join("\n\n"));
-	const top = (p: Piece) => p.section.headingPath[0] ?? "";
 	for (const piece of pieces) {
 		const last = current[current.length - 1];
-		if (last && (top(last) !== top(piece) || last.split !== undefined || piece.split !== undefined || sizeOf([...current, piece]) > budgetTokens)) {
+		if (last && (last.split !== undefined || piece.split !== undefined || sizeOf([...current, piece]) > budgetTokens)) {
 			flush();
 		}
 		current.push(piece);

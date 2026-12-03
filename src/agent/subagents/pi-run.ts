@@ -1,6 +1,7 @@
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
+import { isKeyRejectionMessage, ProviderKeyRejectedError } from "../../core/settings.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { providerEventObserver } from "../provider-events.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -137,7 +138,10 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 		err.name = "AbortError";
 		throw err;
 	}
-	if (errorMessage !== undefined) throw new Error(errorMessage);
+	if (errorMessage !== undefined) {
+		if (isKeyRejectionMessage(errorMessage)) throw new ProviderKeyRejectedError(engine.model.provider, { cause: new Error(errorMessage) });
+		throw new Error(errorMessage);
+	}
 
 	// 0.87.1: drop the seeded leading SystemMessage (transcript rework —
 	// see ui-stream's settleWith) before slicing past the input count, or

@@ -112,6 +112,16 @@ export const documentStore: DocumentStore = {
 		writeAtomic(path.join(dir, "document.md"), markdown);
 		writeAtomic(path.join(dir, "meta.json"), `${JSON.stringify(meta)}\n`);
 	},
+	saveOriginal(id, bytes, ext) {
+		if (!ID.test(id)) throw new Error(`invalid document id ${id}`);
+		const dir = dirOf(id);
+		fs.mkdirSync(dir, { recursive: true });
+		writeAtomicBytes(path.join(dir, `original.${ext}`), bytes);
+	},
+	removeOriginal(id) {
+		if (!ID.test(id)) throw new Error(`invalid document id ${id}`);
+		fs.rmSync(path.join(dirOf(id), "original.pdf"), { force: true });
+	},
 	remove(id) {
 		if (!ID.test(id) || !fs.existsSync(dirOf(id))) return false;
 		fs.rmSync(dirOf(id), { recursive: true, force: true });
