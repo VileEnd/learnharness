@@ -4,7 +4,10 @@
  * never run here: nothing in this file touches the network.
  */
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, it } from "node:test";
 import {
 	bundledName,
@@ -17,6 +20,7 @@ import {
 } from "../scripts/extraction-rig/metrics.ts";
 
 import { relayFetch } from "../scripts/extraction-rig/relay-fetch.ts";
+import { loadRigEnv, parseCases } from "../scripts/extraction-rig/config.ts";
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -132,5 +136,26 @@ describe("extraction rig: the key relay", () => {
 		assert.equal(headers["x-api-key"], undefined);
 		assert.equal(headers.authorization, undefined);
 		await assert.rejects(fetchViaRelay("https://openrouter.ai/api/v1/embeddings", { method: "POST", body: "{}" }), /rig: refused/);
+	});
+});
+
+describe("extraction rig: config and cases", () => {
+	it("reads two cases and refuses a duplicate name, a missing doc and non-string sections", () => {
+		const cases = parseCases(JSON.stringify([{ name: "exam", doc: "doc_a", anchors: ["X"] }, { name: "sheet", doc: "doc_b", sections: ["s1"] }]));
+		assert.deepEqual(cases.map((c) => c.name), ["exam", "sheet"]);
+		assert.throws(() => parseCases(JSON.stringify([{ name: "a", doc: "doc_aa" }, { name: "a", doc: "doc_bb" }])), /cases.json: two cases are named "a"/);
+		assert.throws(() => parseCases(JSON.stringify([{ name: "a" }])), /cases.json: .*doc/);
+		// The doc id reaches a remote command line, so it must look like one.
+		assert.throws(() => parseCases(JSON.stringify([{ name: "a", doc: "doc_aa; rm -rf x" }])), /cases.json: .*doc/);
+		assert.throws(() => parseCases(JSON.stringify([{ name: "a", doc: "doc_aa", sections: [1] }])), /cases.json: .*sections/);
+	});
+
+	it("needs the ssh target and the container, and defaults the rest", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rig-env-"));
+		const file = path.join(dir, "rig.env");
+		fs.writeFileSync(file, "RIG_SSH=user@host\n");
+		assert.throws(() => loadRigEnv(file), /RIG_CONTAINER.*rig\.env/);
+		fs.writeFileSync(file, "# the rig\nRIG_SSH=user@host\nRIG_CONTAINER=app-1\n");
+		assert.deepEqual(loadRigEnv(file), { ssh: "user@host", container: "app-1", dataDir: "/data/data", budgetUsd: 3 });
 	});
 });
