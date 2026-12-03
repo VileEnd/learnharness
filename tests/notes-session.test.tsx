@@ -80,7 +80,7 @@ const SNAPSHOT_ID = "drw_0123456789ab";
 const usage = { input: 0, output: 0, total: 0, cacheReads: 0, cacheWrites: 0 };
 
 /** The scripted server: the board draft, the drawing upload, the chat POST and the record. Every request is logged in order. */
-function fakeServer(board: DrawingScene | null, opts: { uploadFails?: boolean } = {}) {
+function fakeServer(board: DrawingScene | null, opts: { uploadFails?: boolean; record?: LhMessage[] } = {}) {
 	const srv = {
 		board: board ?? scene(),
 		rev: board ? 1 : 0,
@@ -88,6 +88,9 @@ function fakeServer(board: DrawingScene | null, opts: { uploadFails?: boolean } 
 		uploads: [] as Array<{ scene: DrawingScene; png: string }>,
 		posts: [] as Array<{ input: { type: string; text?: string; attachments?: unknown[] } }>,
 		handlers: new Map<string, (data: string) => void>(),
+		opens: [] as Array<() => void>,
+		/** While set, the drawing upload waits for it (an upload still in flight). */
+		uploadGate: null as Promise<void> | null,
 	};
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
@@ -101,6 +104,7 @@ function fakeServer(board: DrawingScene | null, opts: { uploadFails?: boolean } 
 			return Response.json({ rev: srv.rev });
 		}
 		if (url === "/api/chats/chat_x/drawings" && method === "POST") {
+			if (srv.uploadGate) await srv.uploadGate;
 			if (opts.uploadFails) return Response.json({ error: "The drawing is too large." }, { status: 413 });
 			const form = init!.body as FormData;
 			srv.uploads.push({ scene: JSON.parse(String(form.get("scene"))) as DrawingScene, png: await (form.get("png") as Blob).text() });
@@ -111,7 +115,7 @@ function fakeServer(board: DrawingScene | null, opts: { uploadFails?: boolean } 
 			return new Response(new ReadableStream({ start: (c) => c.close() }), { headers: { "Content-Type": "text/event-stream" } });
 		}
 		if (url.includes("/api/jobs")) return Response.json({ jobs: [], turnInFlight: false });
-		if (url === "/api/chats/chat_x") return Response.json({ messages: [] });
+		if (url === "/api/chats/chat_x") return Response.json({ messages: opts.record ?? [] });
 		return Response.json({ providers: [], models: [] });
 	}) as typeof fetch;
 	return srv;
@@ -125,7 +129,7 @@ async function mountChat(kind: "teach" | "notes", srv: ReturnType<typeof fakeSer
 	const root = createRoot(host);
 	await act(async () => {
 		root.render(
-			<ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent: (name, cb) => void srv.handlers.set(name, cb) })}>
+			<ServerEventsProvider connect={() => ({ close() {}, onOpen: (cb) => void srv.opens.push(cb), onEvent: (name, cb) => void srv.handlers.set(name, cb) })}>
 				<Chat chatId="chat_x" title="t" initialMessages={initialMessages} kind={kind} initialConfigured />
 			</ServerEventsProvider>,
 		);
@@ -173,6 +177,16 @@ async function typeAndSend(host: HTMLElement, value: string) {
 	await act(async () => field.closest("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
 	await settle(20);
 }
+/** A notes turn that called canvas_write (an error result when `failed`), then answered. */
+const wroteTurn = (failed = false): LhMessage[] => [
+	{ id: "u1", role: "user", content: "write the definition", timestamp: 1 } as unknown as LhMessage,
+	{
+		id: "a1", role: "assistant", stopReason: "toolUse", usage, timestamp: 1, provider: "openrouter", model: "test",
+		content: [{ type: "toolCall", id: "cw1", name: "canvas_write", arguments: { blocks: [] } }],
+	} as unknown as LhMessage,
+	{ id: "r1", role: "toolResult", toolCallId: "cw1", toolName: "canvas_write", isError: failed, content: [{ type: "text", text: failed ? "no" : "ok" }], timestamp: 1 } as unknown as LhMessage,
+	{ id: "a2", role: "assistant", stopReason: "stop", usage, timestamp: 1, provider: "openrouter", model: "test", content: [{ type: "text", text: "Done." }] } as unknown as LhMessage,
+];
 const postsOf = (srv: ReturnType<typeof fakeServer>) => srv.log.filter((l) => l === "POST /api/chats/chat_x/drawings" || l === "POST /api/chat");
 
 describe("the notes page", () => {
@@ -275,6 +289,67 @@ describe("the notes page", () => {
 		await again.unmount();
 	});
 
+	it("one send at a time: Check it pressed twice posts once, and a composer send during the upload is held with its text kept", async () => {
+		const srv = fakeServer(scene(text("o1")));
+		let release!: () => void;
+		srv.uploadGate = new Promise((r) => (release = r));
+		const page = await mountChat("notes", srv);
+		await act(async () => {
+			fire(page.q("board-check")!, "click", { button: 0 });
+			fire(page.q("board-check")!, "click", { button: 0 });
+		});
+		await settle(20);
+		assert.ok(page.q("board-check")!.hasAttribute("disabled"), "Check it waits while the snapshot uploads");
+		await typeAndSend(page.host, "and this?");
+		assert.equal(composerOf(page.host).value, "and this?", "the composer send is held, its text kept");
+		release();
+		await settle(30);
+		assert.deepEqual(postsOf(srv), ["POST /api/chats/chat_x/drawings", "POST /api/chat"], "one upload, one message");
+		assert.equal(srv.posts[0]!.input.text, "Check this.");
+		assert.equal(composerOf(page.host).value, "and this?");
+		await page.unmount();
+	});
+
+	it("never continues on its own (Ruling R8): not on mount, sync, reconnect, record-changed or turn-settled", async () => {
+		const ending = wroteTurn().slice(0, 3); // the record ends on canvas_write's result: a continuation would be owed
+		const srv = fakeServer(null, { record: ending });
+		const page = await mountChat("notes", srv, ending);
+		await act(async () => srv.opens.forEach((open) => open())); // the first open: nothing missed
+		await act(async () => srv.opens.forEach((open) => open())); // a reconnect: the resync syncs the record
+		await act(async () => srv.handlers.get("record-changed")!(JSON.stringify({ chatId: "chat_x" })));
+		await act(async () => srv.handlers.get("turn-settled")?.(JSON.stringify({ chatId: "chat_x" })));
+		await settle(40);
+		assert.ok(srv.log.includes("GET /api/chats/chat_x"), "the record was synced");
+		assert.deepEqual(postsOf(srv), [], "no POST /api/chat");
+		await page.unmount();
+	});
+
+	it("a reconnect refetches the board (a board-changed missed while the channel was down)", async () => {
+		const srv = fakeServer(scene(text("o1")));
+		const page = await mountChat("notes", srv);
+		srv.board = scene(text("o1"), text("ai_1", 0, 300));
+		srv.rev = 2;
+		await act(async () => srv.opens.forEach((open) => open()));
+		await act(async () => srv.opens.forEach((open) => open()));
+		await settle(20);
+		assert.ok(page.q("canvas-object-ai_1"), "the AI's block is on the board");
+		await page.unmount();
+	});
+
+	it("the composer asks about the notes; a sent board snapshot is a Canvas chip, a free drawing keeps its thumbnail", async () => {
+		const FREE = "drw_00000000abcd";
+		const sent = [
+			{ id: "u1", role: "user", content: "Check this.", timestamp: 1, attachments: [{ kind: "drawing", id: SNAPSHOT_ID, board: true }, { kind: "drawing", id: FREE }] } as unknown as LhMessage,
+		];
+		const page = await mountChat("notes", fakeServer(null), sent);
+		assert.equal(composerOf(page.host).getAttribute("placeholder"), "Ask about your notes\u2026");
+		const chips = [...page.host.querySelectorAll('[data-testid="sent-attachment"]')];
+		assert.deepEqual(chips.map((c) => c.getAttribute("data-kind")), ["board", "drawing"]);
+		assert.equal(chips[0]!.textContent, "Canvas");
+		assert.ok(!chips[0]!.querySelector("img"), "no thumbnail for the board");
+		await page.unmount();
+	});
+
 	it("board-changed for this chat refetches the board", async () => {
 		const srv = fakeServer(scene(text("o1")));
 		const page = await mountChat("notes", srv);
@@ -294,15 +369,7 @@ describe("the notes page", () => {
 
 	it("at 400 px: tabs Canvas | Chat; after a turn with canvas_write, Show on canvas switches to the Canvas tab", async () => {
 		viewport = 400;
-		const wrote: LhMessage[] = [
-			{ id: "u1", role: "user", content: "write the definition", timestamp: 1 } as unknown as LhMessage,
-			{
-				id: "a1", role: "assistant", stopReason: "toolUse", usage, timestamp: 1, provider: "openrouter", model: "test",
-				content: [{ type: "toolCall", id: "cw1", name: "canvas_write", arguments: { blocks: [] } }],
-			} as unknown as LhMessage,
-			{ id: "r1", role: "toolResult", toolCallId: "cw1", toolName: "canvas_write", isError: false, content: [{ type: "text", text: "ok" }], timestamp: 1 } as unknown as LhMessage,
-			{ id: "a2", role: "assistant", stopReason: "stop", usage, timestamp: 1, provider: "openrouter", model: "test", content: [{ type: "text", text: "Done." }] } as unknown as LhMessage,
-		];
+		const wrote = wroteTurn();
 		const page = await mountChat("notes", fakeServer(null), wrote);
 		const tabs = page.q("notes-tabs")!;
 		assert.ok(tabs, "the tabs");
@@ -321,6 +388,11 @@ describe("the notes page", () => {
 		await click(plain.q("notes-tab-chat")!);
 		assert.ok(!plain.q("notes-show-on-canvas"), "no canvas_write in the turn: no link");
 		await plain.unmount();
+
+		const failed = await mountChat("notes", fakeServer(null), wroteTurn(true));
+		await click(failed.q("notes-tab-chat")!);
+		assert.ok(!failed.q("notes-show-on-canvas"), "a canvas_write that failed wrote nothing: no link");
+		await failed.unmount();
 	});
 });
 

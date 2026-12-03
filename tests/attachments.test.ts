@@ -105,6 +105,19 @@ describe("input limits (the server never trusts the client)", () => {
 		assert.deepEqual(attachmentsOf(msg), [img(1)]);
 	});
 
+	it("a board snapshot rides only a text message in a notes chat", () => {
+		const board: AttachmentRef = { ...DRAWING, board: true };
+		const input = parseChatInput({ type: "text", text: "Check this.", attachments: [board] });
+		const [msg] = inputAppends({ id: "c", messages: [], kind: "notes" }, input);
+		assert.deepEqual(attachmentsOf(msg), [board]);
+		assert.throws(() => inputAppends({ id: "c", messages: [] }, input), /notes session/);
+		assert.throws(() => inputAppends({ id: "c", messages: [], kind: "practice" }, input), /notes session/);
+		assert.throws(() => parseChatInput({ type: "thinking", problemCallId: "p1", text: "x", attachments: [board] }), /only a text message/);
+		const records: LhMessage[] = [call("q1", "quiz", { question: "?", options: [] })];
+		const answer = parseChatInput({ type: "answer", toolCallId: "q1", answer: { kind: "quiz", questionText: "?", answers: [], dontKnow: true, answeredAt: new Date().toISOString(), attachments: [board] } });
+		assert.throws(() => inputAppends({ id: "c", messages: records, kind: "notes" }, answer), /only a text message/);
+	});
+
 	it("an answer's attachments are checked and normalised like a message's", () => {
 		const records: LhMessage[] = [call("q1", "quiz", { question: "?", options: [] })];
 		const answer = (extra: Record<string, unknown>) =>

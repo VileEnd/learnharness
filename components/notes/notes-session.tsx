@@ -28,18 +28,22 @@ export function checkItText(selectedId: string | null): string {
 	return selectedId ? `Check this. Only the selected part: ${selectedId}.` : "Check this.";
 }
 
-/** Did the latest turn (everything after the last user message) write to the canvas? */
+/** Did the latest turn (everything after the last user message) write to the canvas: a canvas_write call whose
+ *  result is not an error? */
 export function lastTurnWroteCanvas(messages: readonly unknown[]): boolean {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i] as { role?: string; content?: unknown } | null;
-		if (m?.role === "user") return false;
+	let start = messages.length;
+	while (start > 0 && (messages[start - 1] as { role?: string } | null)?.role !== "user") start--;
+	const turn = messages.slice(start) as Array<{ role?: string; content?: unknown; toolCallId?: string; isError?: boolean } | null>;
+	const calls = new Set<string>();
+	for (const m of turn) {
 		if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
-		if (m.content.some((c: { type?: string; name?: string }) => c?.type === "toolCall" && c.name === "canvas_write")) return true;
+		for (const c of m.content as Array<{ type?: string; name?: string; id?: string }>) if (c?.type === "toolCall" && c.name === "canvas_write" && c.id) calls.add(c.id);
 	}
-	return false;
+	return turn.some((m) => m?.role === "toolResult" && typeof m.toolCallId === "string" && calls.has(m.toolCallId) && m.isError !== true);
 }
 
-export type NotesSendResult = "sent" | "refused" | "upload-failed";
+/** "blocked": another send from this page is still uploading its snapshot, so this one did nothing. */
+export type NotesSendResult = "sent" | "refused" | "upload-failed" | "blocked";
 type TextInput = { text: string; attachments?: readonly AttachmentRef[] };
 
 /** The board's side of a notes page: the props the workspace takes, and the send that carries the snapshot. */
@@ -48,23 +52,39 @@ export function useNotesBoard(send: (input: ChatInput) => Promise<boolean>) {
 	const snapshotRef = useRef<(() => Promise<string | undefined>) | null>(null);
 	const [refreshKey, setRefreshKey] = useState(0);
 	const [error, setError] = useState<string | null>(null);
+	// One send at a time through the upload window: a second Check it, or a composer send while a snapshot is
+	// still uploading, does nothing (the ref answers synchronously; the state disables the page's controls). It
+	// clears once the message is handed to the session, whose own busy state takes over from there.
+	const sendingRef = useRef(false);
+	const [sending, setSending] = useState(false);
+	const setSendingBoth = (v: boolean) => {
+		sendingRef.current = v;
+		setSending(v);
+	};
 
 	const sendWithBoard = useCallback(
 		async ({ text, attachments = [] }: TextInput): Promise<NotesSendResult> => {
-			setError(null);
-			const refs = [...attachments];
-			const scene = sceneRef.current?.();
-			if (scene && scene.objects.length > 0 && snapshotRef.current) {
-				try {
-					const id = await snapshotRef.current();
-					if (id) refs.push({ kind: "drawing", id, board: true });
-				} catch (e) {
-					setError(e instanceof Error ? e.message : "The board snapshot could not be uploaded.");
-					return "upload-failed";
+			if (sendingRef.current) return "blocked";
+			setSendingBoth(true);
+			let posted: Promise<boolean>;
+			try {
+				setError(null);
+				const refs = [...attachments];
+				const scene = sceneRef.current?.();
+				if (scene && scene.objects.length > 0 && snapshotRef.current) {
+					try {
+						const id = await snapshotRef.current();
+						if (id) refs.push({ kind: "drawing", id, board: true });
+					} catch (e) {
+						setError(e instanceof Error ? e.message : "The board snapshot could not be uploaded.");
+						return "upload-failed";
+					}
 				}
+				posted = send({ type: "text", text, ...(refs.length > 0 ? { attachments: refs } : {}) });
+			} finally {
+				setSendingBoth(false);
 			}
-			const accepted = await send({ type: "text", text, ...(refs.length > 0 ? { attachments: refs } : {}) });
-			return accepted ? "sent" : "refused";
+			return (await posted) ? "sent" : "refused";
 		},
 		[send],
 	);
@@ -77,7 +97,7 @@ export function useNotesBoard(send: (input: ChatInput) => Promise<boolean>) {
 	const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 	const clearError = useCallback(() => setError(null), []);
 
-	return { sendWithBoard, boardProps: { onSceneRef, onCheck, boardRefreshKey: refreshKey }, refresh, error, clearError };
+	return { sendWithBoard, sending, boardProps: { onSceneRef, onCheck, boardRefreshKey: refreshKey }, refresh, error, clearError };
 }
 
 function subscribeNarrow(onChange: () => void): () => void {

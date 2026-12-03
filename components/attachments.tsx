@@ -14,7 +14,7 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ImagePlusIcon, LoaderIcon, PencilIcon, XIcon } from "lucide-react";
+import { ImagePlusIcon, LoaderIcon, NotebookPenIcon, PencilIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ATTACHMENT_ACCEPT, ATTACHMENT_IMAGE_TYPES, MAX_ATTACHMENTS, attachmentImageUrl, type AttachmentRef } from "@/src/core";
 import { prepareAttachmentImage, uploadAttachmentImage } from "@/components/canvas/photo-prepare";
@@ -349,7 +349,22 @@ export function SentAttachments({ chatId: chatIdArg, refs, className }: { chatId
 	return (
 		<div data-testid="sent-attachments" className={cn("mt-1 flex min-w-0 max-w-full flex-wrap items-start gap-1.5", className)}>
 			{refs.map((ref, i) =>
-				ref.kind === "drawing" ? (
+				ref.board ? (
+					// A notes send's board snapshot: a small chip, not the thumbnail (the board is beside the chat).
+					<a
+						key={`board:${ref.id}`}
+						href={attachmentImageUrl(chatId, ref)}
+						target="_blank"
+						rel="noreferrer"
+						data-testid="sent-attachment"
+						data-kind="board"
+						title="The canvas as it was sent"
+						className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<NotebookPenIcon className="size-3" aria-hidden />
+						Canvas
+					</a>
+				) : ref.kind === "drawing" ? (
 					<div key={`${ref.kind}:${ref.id}`} className="w-60 min-w-0 max-w-full" data-testid="sent-attachment" data-kind="drawing">
 						<DrawingThumb chatId={chatId} drawingId={ref.id} />
 					</div>

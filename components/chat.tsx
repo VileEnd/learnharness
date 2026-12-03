@@ -588,9 +588,9 @@ export function Chat({
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, submitWork, requestHint, dismissWork, questionDraft, saveQuestionDraft, setMessages, adoptRecord, status, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, canvasCapable });
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, canvasCapable, autoContinue: kind !== "notes" });
 	// THE NOTES PAGE (components/notes/notes-session.tsx): the board beside the chat; every send carries a
-	// snapshot of the board, uploaded first. The AI is quiet until asked: nothing here sends on mount.
+	// snapshot of the board, uploaded first. The AI is quiet until asked: no automatic continuation (above).
 	const notes = kind === "notes";
 	const notesBoard = useNotesBoard(send);
 
@@ -796,8 +796,7 @@ export function Chat({
 	useEffect(() => {
 		if (mountContinuation.current) return;
 		mountContinuation.current = true;
-		// Notes never auto-send on mount (quiet until asked).
-		if (!turnInFlight && !notes) continueIfOwed(initialMessages);
+		if (!turnInFlight) continueIfOwed(initialMessages);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only by design (turnInFlight read at initial value)
 	}, []);
 
@@ -1612,6 +1611,8 @@ export function Chat({
 		// is declared further down; the handler only runs after render.
 		const idle = () => statusRef.current === "ready" || statusRef.current === "error";
 		if (reconnect && idle()) void syncFromServer(idle);
+		// A board-changed missed while the channel was down: the board refetches too.
+		if (reconnect && notes) notesBoard.refresh();
 	});
 	useEffect(
 		() => () => {
@@ -1710,7 +1711,7 @@ export function Chat({
 		void dictation.finish().then(doSteerOrSend);
 	};
 	const doSend = () => {
-		if (busy || pending || compacting) return;
+		if (busy || pending || compacting || notesBoard.sending) return;
 		const t = textRef.current.trim();
 		const attachments = composerAttachments.refs;
 		if (composerAttachments.pending) return;
@@ -1725,7 +1726,9 @@ export function Chat({
 			void notesBoard.sendWithBoard({ text: t, attachments: [...attachments] }).then((result) => {
 				if (result === "sent") return;
 				composerAttachments.restore(attachments);
-				if (result === "upload-failed") {
+				// Not sent (the upload failed, or another send was still uploading): the text comes back now. A
+				// server refusal leaves it to the refusal flow, which restores it from draftRef.
+				if (result === "upload-failed" || result === "blocked") {
 					if (draftRef.current === t) draftRef.current = null;
 					if (!textRef.current) applyText(t);
 				}
@@ -1763,7 +1766,8 @@ export function Chat({
 	 * time the send's POST resolved, so the steer lands. Idle takes the
 	 * plain send; a raced settle 409s and falls back to exactly that. */
 	const doSteerOrSend = () => {
-		if (pending || compacting) return;
+		// A notes send still uploading its board snapshot: nothing else goes until it has (the text stays).
+		if (pending || compacting || notesBoard.sending) return;
 		const t = textRef.current.trim();
 		if (!t && composerAttachments.refs.length === 0) return;
 		if (busy) {
@@ -1816,7 +1820,7 @@ export function Chat({
 						onSubmit={() => {}}
 						onMinimize={() => {}}
 						messages={nativeMessages}
-						turnBusy={busy || compacting}
+						turnBusy={busy || compacting || notesBoard.sending}
 						{...notesBoard.boardProps}
 					/>
 				}
@@ -2116,7 +2120,9 @@ export function Chat({
 							onNext={sendNext}
 							attachments={composerAttachments}
 							placeholder={
-								nextReady
+								notes
+									? "Ask about your notes…"
+									: nextReady
 									? coarse
 										? "Ask anything, or tap Next problem."
 										: "Ask anything, or press Enter for the next one."
