@@ -1031,6 +1031,8 @@ export interface AttachmentContext {
 		transcript?: string;
 		/** A drawing's structured text (typed objects, stroke digest): current turn only. */
 		structured?: string;
+		/** A board snapshot older than the record's newest one: only its id is shown, no description. */
+		earlierBoard?: true;
 	} | null;
 }
 
@@ -1048,6 +1050,10 @@ function attachmentBlocks(refs: readonly AttachmentRef[], ctx: AttachmentContext
 			r = ctx?.resolve(ref) ?? null;
 		} catch {
 			r = null;
+		}
+		if (r?.earlierBoard) {
+			out.push({ type: "text", text: `[earlier board snapshot ${ref.id}]` });
+			return;
 		}
 		const structured = r?.structured ? `\n${r.structured}` : "";
 		if (r?.image) {

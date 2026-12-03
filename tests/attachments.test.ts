@@ -252,6 +252,18 @@ describe("attachments in the model context", () => {
 		assert.deepEqual(res.content.map((b) => b.type), ["text", "text", "image"]);
 	});
 
+	it("only the newest board snapshot is described; an older one is its id", async () => {
+		const s = stores();
+		const OLD = "drw_0000000000aa";
+		s.transcripts.set(OLD, { model: "m", text: "the whole old board" });
+		const record = [newUserMessage("first", [{ kind: "drawing", id: OLD, board: true }]), prose("ok"), newUserMessage("again", [{ ...DRAWING, board: true }])];
+		const ctx = await prepareAttachmentContext(chat("c", record), textOnly, { ...s, transcriber: reader("<newest board>").transcriber });
+		const text = textOf(toLlmMessages(record as never, { attachments: ctx }));
+		assert.match(text, new RegExp(`\\[earlier board snapshot ${OLD}\\]`));
+		assert.doesNotMatch(text, /the whole old board/);
+		assert.match(text, new RegExp(`\\[drawing ${DRAWING.id}: <newest board>\\]`));
+	});
+
 	it("annotate is armed by a drawing attached to a message", () => {
 		assert.deepEqual(drawingIdsOfRecord([current]), [DRAWING.id]);
 	});
