@@ -150,6 +150,14 @@ describe("Rebuilding from the reader", () => {
 		assert.ok(!idle.includes("Rebuild index"));
 	});
 
+	it("a re-extraction's confirm button says Re-extract", () => {
+		const asking = renderToStaticMarkup(
+			createElement(RebuildPanel, { chunks: 4, kind: "text", phase: "confirm", onAsk: () => {}, onConfirm: () => {}, onCancel: () => {} }),
+		);
+		assert.ok(asking.includes(">Re-extract</button>"));
+		assert.ok(!asking.includes("Start rebuild"));
+	});
+
 	it("says where to follow it once started, and shows a refusal", () => {
 		assert.ok(panel("started").includes("activity"));
 		assert.ok(!panel("started").includes("Start rebuild"));

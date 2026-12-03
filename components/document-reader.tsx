@@ -76,7 +76,7 @@ export function RebuildPanel({
 					</p>
 					<div className="mt-3 flex flex-wrap gap-2">
 						<button type="button" onClick={onConfirm} disabled={phase === "sending"} className={`${button} text-foreground`}>
-							Start rebuild
+							{kind === "text" ? "Re-extract" : "Start rebuild"}
 						</button>
 						<button type="button" onClick={onCancel} disabled={phase === "sending"} className={button}>
 							Cancel
