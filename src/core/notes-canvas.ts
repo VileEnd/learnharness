@@ -32,7 +32,7 @@ const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boole
 /**
  * The ids `mine` must give up in a merge: an id absent from `base` that both sides created with different content
  * (two devices each took the next free `s`/`o` number). Theirs keeps the id; mine's object is renamed to the next
- * free number of its prefix over the union of the three scenes, so neither stroke is lost. Computed once per merge
+ * free number (`s` for a stroke, `o` for anything else, as the board numbers them) over the union of the three scenes, so neither stroke is lost. Computed once per merge
  * and applied to every scene rebased through that merge (the undo/redo history), so the rename is consistent.
  */
 export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: DrawingScene): Map<string, string> {
@@ -42,7 +42,7 @@ export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: Dra
 	const renames = new Map<string, string>();
 	for (const o of mine.objects) {
 		if (b.has(o.id) || !t.has(o.id) || same(o, t.get(o.id))) continue;
-		const prefix = /^([a-z]+)\d+$/.exec(o.id)?.[1] ?? (o.type === "stroke" ? "s" : "o");
+		const prefix = o.type === "stroke" ? "s" : "o";
 		let n = 1;
 		while (taken.has(`${prefix}${n}`)) n++;
 		const id = `${prefix}${n}`;
@@ -54,7 +54,6 @@ export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: Dra
 
 /** `scene` with each renamed id replaced (objects only; the dismissed list holds call ids, not object ids). */
 export function renameObjects(scene: DrawingScene, renames: ReadonlyMap<string, string>): DrawingScene {
-	if (renames.size === 0) return scene;
 	return { ...scene, objects: scene.objects.map((o) => (renames.has(o.id) ? { ...o, id: renames.get(o.id)! } : o)) };
 }
 

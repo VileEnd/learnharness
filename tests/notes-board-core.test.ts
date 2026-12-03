@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Value } from "typebox/value";
-import { boardSnapshotIdsOfRecord, canvasWriteInputSchema, isNotesKind, mergeScenes, NOTES_BOARD_ID, validateDrawingScene, writesGraph, type DrawingObject, type DrawingScene } from "../src/core/index.ts";
+import { boardSnapshotIdsOfRecord, canvasWriteInputSchema, isNotesKind, mergeRenames, mergeScenes, renameObjects, NOTES_BOARD_ID, validateDrawingScene, writesGraph, type DrawingObject, type DrawingScene } from "../src/core/index.ts";
 import { mergeBoardConflict, pickBoardDraft } from "../components/canvas/draft.ts";
 
 const box = (id: string, z: number, x = 0, by?: "ai"): DrawingObject => ({ id, z, type: "text", x, y: 0, w: 10, h: 10, source: id, ...(by ? { by } : {}) });
@@ -156,4 +156,13 @@ test("mergeScenes: an id both sides created differently keeps both, mine renamed
 	const r = mergeScenes(scene([stroke("s1", 0)]), scene([stroke("s1", 0), stroke("s2", 500)]), scene([stroke("s1", 0), stroke("s2", 100)]));
 	assert.deepEqual(r.objects, [stroke("s1", 0), stroke("s2", 100), stroke("s3", 500)]);
 	assert.deepEqual(ids(mergeScenes(scene([]), scene([box("o1", 1)]), scene([box("o1", 1)]))), ["o1"], "the same new object is not duplicated");
+});
+
+test("mergeRenames: several clashes get distinct free numbers past every id on either side; typed objects take o", () => {
+	const stroke = (id: string, x: number): DrawingObject => ({ id, z: 1, type: "stroke", brush: "pen", color: "ink", size: 4, points: [[x, x, 0.5]] });
+	const base = scene([stroke("s1", 0)]);
+	const mine = scene([stroke("s1", 0), stroke("s2", 5), stroke("s3", 6), stroke("s4", 7), box("o1", 2, 9)]);
+	const theirs = scene([stroke("s1", 0), stroke("s2", 1), stroke("s3", 2), box("o1", 2, 3), box("o2", 2, 4)]);
+	assert.deepEqual([...mergeRenames(base, mine, theirs)], [["s2", "s5"], ["s3", "s6"], ["o1", "o3"]]);
+	assert.deepEqual(renameObjects(scene([stroke("s2", 5)], ["c1"]), new Map([["s2", "s5"]])), scene([stroke("s5", 5)], ["c1"]));
 });
