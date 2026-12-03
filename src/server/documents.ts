@@ -410,7 +410,7 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		return work().catch((err: unknown) => {
 			const completion = failureOf(err);
 			// Side-channel law: the learner hears about a failed background import by push.
-			void Promise.resolve(deps.notify({ kind: "extraction", label, status: "error", reason: keyRejectionOf(err)?.message })).catch(() => {});
+			void Promise.resolve(deps.notify({ kind: "extraction", label, status: "error", reason: keyRejectionOf(err)?.forExtraction() })).catch(() => {});
 			return completion;
 		});
 	}

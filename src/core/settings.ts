@@ -200,9 +200,13 @@ export class ProviderKeyRejectedError extends Error {
 	readonly provider: string;
 	constructor(provider: string, options?: ErrorOptions) {
 		const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
-		super(`The ${label} API key was rejected. Update it in Settings → API keys, then re-extract.`, options);
+		super(`The ${label} API key was rejected. Update it in Settings → API keys.`, options);
 		this.name = "ProviderKeyRejectedError";
 		this.provider = provider;
+	}
+	/** The same sentence for a failed extraction run, where re-running is the next step. */
+	forExtraction(): string {
+		return `${this.message.slice(0, -1)}, then re-extract.`;
 	}
 }
 /** True for a provider error text that means the key itself was refused:

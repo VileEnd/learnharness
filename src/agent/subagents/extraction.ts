@@ -1556,6 +1556,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					// A rejected key fails every later batch the same way: stop.
 					if (keyRejectionOf(err)) {
 						rejection = keyRejectionOf(err);
+						// Counts like any reportable failure: automatic runs stop retrying.
+						failures.set(failureKey, (failures.get(failureKey) ?? 0) + 1);
 						failed++;
 						break;
 					}
@@ -1585,7 +1587,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// job — merged batches stay covered, partial usage persists per
 			// job, the aggregate returns what actually merged.
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
-			if (isReportable(err)) reportRun(chatStore.getChat(chatId)?.title || "Session", "error", keyRejectionOf(err)?.message);
+			if (isReportable(err)) reportRun(chatStore.getChat(chatId)?.title || "Session", "error", keyRejectionOf(err)?.forExtraction());
 			throw err;
 		} finally {
 			inFlight.delete(chatId);
@@ -1788,7 +1790,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const aborted = rejected.some((r) => r.reason instanceof Error && r.reason.name === "AbortError");
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
 				const rejection = rejected.map((r) => keyRejectionOf(r.reason)).find((r) => r !== undefined);
-				if (rejection) throw new NotesImportError(outcome, mergedStats, rejection.message, { cause: rejection });
+				if (rejection) throw new NotesImportError(outcome, mergedStats, rejection.forExtraction(), { cause: rejection });
 				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
 			}
@@ -1800,7 +1802,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return stats;
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
-			if (isReportable(err)) reportRun(input.reportAs, "error", keyRejectionOf(err)?.message);
+			if (isReportable(err)) reportRun(input.reportAs, "error", keyRejectionOf(err)?.forExtraction());
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError || isPolicyRefusal(err)) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
