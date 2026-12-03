@@ -29,6 +29,7 @@ What already works and must not regress: the auditor's matching to existing conc
 ## Owner decisions (2026-12-03)
 
 - All four fixes; layout **once per document**; packing **fills to budget across headings**; **keep originals**; topics and connections must survive re-extraction.
+- After review: a re-extraction from stored text replaces the old concepts whenever every piece succeeded (no share guard); Replace and the .nw rebuild keep it; a refused swap removes the run's own concepts and says why.
 
 ## Design
 
