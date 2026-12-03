@@ -200,7 +200,7 @@ export class ProviderKeyRejectedError extends Error {
 	readonly provider: string;
 	constructor(provider: string, options?: ErrorOptions) {
 		const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
-		super(`The ${label} API key was rejected. Update it in Settings → API keys.`, options);
+		super(`The ${label} API key was rejected. Update it in Settings → Providers.`, options);
 		this.name = "ProviderKeyRejectedError";
 		this.provider = provider;
 	}

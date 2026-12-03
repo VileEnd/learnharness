@@ -2940,7 +2940,7 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(calls, 1);
 		assert.equal(runs.length, 1);
 		assert.equal(runs[0]!.status, "error");
-		assert.match(runs[0]!.reason!, /API key was rejected\. Update it in Settings → API keys, then re-extract\.$/);
+		assert.match(runs[0]!.reason!, /API key was rejected\. Update it in Settings → Providers, then re-extract\.$/);
 	});
 
 	it("isKeyRejectionMessage tells a refused key from other provider errors", () => {

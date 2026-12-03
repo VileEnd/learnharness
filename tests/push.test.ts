@@ -79,7 +79,7 @@ describe("notify", () => {
 	});
 
 	it("an extraction failure names its reason, else stays generic", () => {
-		const reason = "The Anthropic API key was rejected. Update it in Settings → API keys, then re-extract.";
+		const reason = "The Anthropic API key was rejected. Update it in Settings → Providers, then re-extract.";
 		assert.equal(payloadFor({ kind: "extraction", label: "Klausur", status: "error", reason }).body, `Klausur: ${reason}`);
 		assert.equal(payloadFor({ kind: "extraction", label: "Klausur", status: "error" }).body, "Klausur: could not finish");
 	});
