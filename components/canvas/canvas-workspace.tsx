@@ -258,8 +258,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		mirror(merged.scene, merged.rev, merged.save);
 		return merged.save;
 	}, [mirror]);
-	// The mirror is written with the autosave (debounced), not on every commit: a big board serialised on each
-	// stroke costs too much. writeLocalDraft swallows a quota error, so a full localStorage never blocks the save.
+	// The board's mirror is written with the autosave (debounced), not on every commit: a big board serialised on
+	// each stroke costs too much (task and free canvases also mirror per commit, in onSceneChange). writeLocalDraft swallows a quota error, so a full localStorage never blocks the save.
 	const mirrorNow = useCallback(() => {
 		if (dirtyRef.current) mirror(sceneRef.current, revRef.current, true);
 	}, [mirror]);
@@ -350,10 +350,13 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			sceneRef.current = next;
 			setScene(next);
 			dirtyRef.current = true;
-			// The autosave writes the mirror; an unreadable board never saves, so it still mirrors (debounced).
+			// A task or free canvas mirrors every commit (it is small, and offline it is the only copy). The board
+			// mirrors with its autosave instead (R12: a big board serialised per stroke costs too much); an
+			// unreadable board never saves, so it still mirrors on that debounce.
+			if (!board) mirror(next, revRef.current, true);
 			scheduleSave();
 		},
-		[scheduleSave],
+		[board, mirror, scheduleSave],
 	);
 
 	// ── board: the server board changed (boardRefreshKey): GET it and merge ──

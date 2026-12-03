@@ -342,6 +342,17 @@ describe("board mode", () => {
 		await b.unmount();
 	});
 
+	it("a task canvas still mirrors every commit at once (only the board waits for the autosave)", async () => {
+		fakeServer(null);
+		const b = await mount({ mode: "task", callId: "call_task1", question: "Draw it" });
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		const m = JSON.parse(store.get("lh:draft:c1:call_task1") ?? "null") as { scene: DrawingScene; dirty: boolean } | null;
+		assert.ok(m, "mirrored before any autosave");
+		assert.deepEqual([ids(m!.scene), m!.dirty], [["s1"], true]);
+		await b.unmount();
+	});
+
 	it("hidden saves at once with a normal request; visible catches up; pagehide uses keepalive only under 60 KiB", async () => {
 		const srv = fakeServer(null);
 		const b = await mount();
