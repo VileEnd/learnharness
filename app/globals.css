@@ -78,6 +78,11 @@
 	--input: #434343;
 	--ring: #8d8d8d;
 	--lh-accent: #8d8d8d;
+	/* The AI marker on notes-canvas blocks (chip, left edge, header tint):
+	   the orange accent on every theme, also where --lh-accent is grey.
+	   Its ink is near-black: 5.9:1 on the orange fill. Not themed. */
+	--lh-ai: #d97757;
+	--lh-ai-foreground: #141414;
 	--lh-line-strong: #ffffff;
 	--lh-ink-strong: #e6e6e6;
 	--lh-ink-italic: #e6e6e6;
@@ -290,6 +295,8 @@
 	--color-success-strong: var(--lh-success-strong);
 	--color-warning: var(--lh-warning);
 	--color-line-strong: var(--lh-line-strong);
+	--color-ai: var(--lh-ai);
+	--color-ai-foreground: var(--lh-ai-foreground);
 	/* Tertiary text: text-muted-foreground-80 … -40 and text-foreground-50
 	   replace the old opacity modifiers (/80 … /40, /50), so each theme sets
 	   them (Default: the same translucent mix as before; Ivory: solid inks
@@ -302,8 +309,18 @@
 	--color-foreground-50: var(--lh-foreground-50);
 }
 
-* {
-	border-color: var(--color-border);
+/* The default border colour. Tailwind v4's preflight resets borders to
+   `0 solid` in currentColor; the app's default is the theme's --border.
+   In @layer base (after preflight) so every border-colour utility in
+   @layer utilities wins: an unlayered rule here beat them all. */
+@layer base {
+	*,
+	::after,
+	::before,
+	::backdrop,
+	::file-selector-button {
+		border-color: var(--color-border);
+	}
 }
 
 body {

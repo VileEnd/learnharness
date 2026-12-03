@@ -419,10 +419,22 @@ describe("board mode", () => {
 		assert.equal(ai.querySelector('[data-testid="canvas-object-ai"]')?.textContent, "AI");
 		assert.doesNotMatch(ai.textContent ?? "", /ai_x_0/);
 		assert.match(ai.className, /(^|\s)border-l-3(\s|$)/);
-		assert.match(ai.getAttribute("style") ?? "", /border-left-color:\s*var\(--lh-accent\)/);
-		assert.doesNotMatch(b.q("canvas-object-o1")!.getAttribute("style") ?? "", /border-left-color/);
+		assert.match(ai.className, /(^|\s)border-l-ai(\s|$)/);
+		assert.doesNotMatch(ai.getAttribute("style") ?? "", /border/, "a utility, not an inline colour");
+		assert.doesNotMatch(b.q("canvas-object-o1")!.className, /border-l-ai/);
 		assert.equal(b.q("canvas-object-o1")!.querySelector('[data-testid="canvas-object-ai"]'), null);
 		assert.match(b.q("canvas-object-o1")!.textContent ?? "", /o1/);
+		await b.unmount();
+	});
+
+	it("the AI chip and header tint use the AI token, not the theme accent", async () => {
+		fakeServer(scene(aiBlock()));
+		const b = await mount();
+		const chip = b.q("canvas-object-ai_x_0")!.querySelector('[data-testid="canvas-object-ai"]')!;
+		assert.match(chip.className, /(^|\s)bg-ai(\s|$)/);
+		assert.match(chip.className, /(^|\s)text-ai-foreground(\s|$)/);
+		assert.match(chip.parentElement!.className, /(^|\s)bg-ai\/5(\s|$)/);
+		assert.doesNotMatch(b.q("canvas-object-ai_x_0")!.outerHTML, /lh-accent/);
 		await b.unmount();
 	});
 });
