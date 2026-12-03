@@ -152,7 +152,7 @@ describe("importing a .nw file", () => {
 describe("offering a rebuild", () => {
 	it("an old .nw import is offered one, sized in extraction chunks", () => {
 		seedOldImport();
-		assert.deepEqual(harness().service.get(OLD_ID)!.rebuild, { chunks: 1 });
+		assert.deepEqual(harness().service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "noweb" });
 	});
 
 	it("the offer is sized with the chunk budget from Settings, not the factory value", () => {
@@ -160,14 +160,27 @@ describe("offering a rebuild", () => {
 		assert.ok(harness({ chunkTokens: () => 10 }).service.get(OLD_ID)!.rebuild!.chunks > 1);
 	});
 
-	it("any other document is not, and refuses one", () => {
+	it("any other document is offered a re-extraction from its stored text", async () => {
 		seedOldImport(nw(), "notes.md");
-		const { service, extracted } = harness();
-		assert.equal(service.get(OLD_ID)!.rebuild, undefined);
-		const ticket = service.rebuild(OLD_ID);
-		assert.ok(!ticket.ok);
-		assert.equal(ticket.code, "not_rebuildable");
-		assert.equal(extracted.length, 0);
+		const { service, extracted, retired } = harness({ oldConcepts: 2, finds: 2 });
+		assert.deepEqual(service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "text" });
+		await started(service.rebuild(OLD_ID)).completion;
+		assert.equal(extracted.length, 1);
+		assert.notEqual(extracted[0]!.id, OLD_SOURCE);
+		assert.deepEqual(retired.map(([oldId]) => oldId), [OLD_SOURCE]);
+	});
+
+	it("a second request while one runs is refused as busy", async () => {
+		seedOldImport(nw(), "notes.md");
+		let finish!: (stats: EmissionStats) => void;
+		const { service } = harness({ importNotes: () => new Promise<EmissionStats>((resolve) => (finish = resolve)) });
+		const first = started(service.rebuild(OLD_ID));
+		const second = service.rebuild(OLD_ID);
+		assert.ok(!second.ok);
+		assert.equal(second.code, "busy");
+		await new Promise((resolve) => setImmediate(resolve));
+		finish({ nodes: 0, chains: 0 });
+		await first.completion;
 	});
 
 	it("an unknown document is not found", () => {
@@ -235,7 +248,7 @@ describe("rebuilding", () => {
 		assert.equal(failing.events.rebuilt, 0);
 		assert.equal(documentStore.getMeta(OLD_ID)!.sourceId, OLD_SOURCE);
 		assert.ok(documentStore.readMarkdown(OLD_ID)!.startsWith("# Memory"), "the converted text stays");
-		assert.deepEqual(failing.service.get(OLD_ID)!.rebuild, { chunks: 1 }, "it can be retried");
+		assert.deepEqual(failing.service.get(OLD_ID)!.rebuild, { chunks: 1, kind: "noweb" }, "it can be retried");
 
 		const retry = harness();
 		await started(retry.service.rebuild(OLD_ID)).completion;
@@ -389,7 +402,15 @@ describe("POST /api/documents/[id]/rebuild", () => {
 
 	it("answers 404 for an unknown document and 409 for one it cannot rebuild", async () => {
 		assert.equal((await post("doc_ffffffffffff")).status, 404);
-		seedOldImport(nw(), "notes.md");
+		// A .nw document already converted has nothing left to rebuild.
+		seedOldImport();
+		extraction.importNotes = async (input) => {
+			stores.graphStore.appendNode(node("route_done", input.id!));
+			return { nodes: 1, chains: 0 };
+		};
+		assert.equal((await post(OLD_ID)).status, 202);
+		for (let i = 0; i < 100 && documentStore.getMeta(OLD_ID)!.sourceId === OLD_SOURCE; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+		await new Promise((resolve) => setTimeout(resolve, 20));
 		assert.equal((await post(OLD_ID)).status, 409);
 	});
 

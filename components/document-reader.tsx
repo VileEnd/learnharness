@@ -24,10 +24,11 @@ export function withoutPageImages(markdown: string): string {
 
 export type RebuildPhase = "idle" | "confirm" | "sending" | "started";
 
-/** A .nw document's rebuild: spends money, so it asks first and says how much
+/** A document's rebuild (.nw: converted first; any other: re-extracted from its stored text): spends money, so it asks first and says how much
  *  work it is. */
 export function RebuildPanel({
 	chunks,
+	kind,
 	phase,
 	error,
 	onAsk,
@@ -35,6 +36,7 @@ export function RebuildPanel({
 	onCancel,
 }: {
 	chunks: number;
+	kind: "noweb" | "text";
 	phase: RebuildPhase;
 	error?: string;
 	onAsk: () => void;
@@ -45,18 +47,27 @@ export function RebuildPanel({
 	return (
 		<div data-testid="document-rebuild" className="mt-4 rounded-lg border border-border/60 px-4 py-3 text-xs text-muted-foreground">
 			{phase === "started" ? (
-				<p>Rebuild started. The text is converted, and the concepts are being extracted again: follow it in the activity list. This can take a while.</p>
+				<p>
+					{kind === "text"
+						? "Re-extraction started: follow it in the activity list."
+						: "Rebuild started. The text is converted, and the concepts are being extracted again: follow it in the activity list. This can take a while."}
+				</p>
 			) : phase === "idle" ? (
 				<div className="flex flex-wrap items-center gap-3">
-					<p className="min-w-0 flex-1">This document comes from a literate source file (.nw). Rebuilding reads its chapters and code properly.</p>
+					<p className="min-w-0 flex-1">
+						{kind === "text"
+							? "Re-extract this document's concepts from its stored text (no upload, no new scan)."
+							: "This document comes from a literate source file (.nw). Rebuilding reads its chapters and code properly."}
+					</p>
 					<button type="button" onClick={onAsk} className={button}>
-						Rebuild index…
+						{kind === "text" ? "Re-extract concepts…" : "Rebuild index…"}
 					</button>
 				</div>
 			) : (
 				<>
 					<p>
-						The text is converted right away, so search and reading improve at once. Its concepts are then extracted again: about {chunks} chunks,
+						{kind === "noweb" && "The text is converted right away, so search and reading improve at once. "}
+						{kind === "noweb" ? "Its concepts are then extracted again" : "Its concepts are extracted again from the stored text"}: about {chunks} chunks,
 						at least {chunks * 2} model calls on your extraction models (the checking step often needs several per chunk), which costs money.
 					</p>
 					<p className="mt-2">
@@ -171,7 +182,7 @@ export function DocumentReaderBody({
 }: {
 	meta: DocumentSummary;
 	markdown: string;
-	rebuild?: { chunks: number };
+	rebuild?: { chunks: number; kind: "noweb" | "text" };
 	rebuildPhase?: RebuildPhase;
 	rebuildError?: string;
 	onRebuildAsk?: () => void;
@@ -230,6 +241,7 @@ export function DocumentReaderBody({
 					{rebuild && (
 						<RebuildPanel
 							chunks={rebuild.chunks}
+							kind={rebuild.kind}
 							phase={rebuildPhase}
 							error={rebuildError}
 							onAsk={onRebuildAsk}
@@ -275,7 +287,7 @@ export function DocumentReaderBody({
 	);
 }
 
-export function DocumentReader(props: { meta: DocumentSummary; markdown: string; rebuild?: { chunks: number }; removal: DocumentRemoval }) {
+export function DocumentReader(props: { meta: DocumentSummary; markdown: string; rebuild?: { chunks: number; kind: "noweb" | "text" }; removal: DocumentRemoval }) {
 	const { removal, ...body } = props;
 	const router = useRouter();
 	const [deleteOpen, setDeleteOpen] = useState(false);

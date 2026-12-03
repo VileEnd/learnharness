@@ -778,18 +778,19 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 
 	// ── rebuild ───────────────────────────────────────────────────────────────
 
-	/** What a .nw document still needs: its text converted (an old import holds
-	 *  the raw source) and a source of its own, named after that text. Derived,
-	 *  never tracked: a document imported or rebuilt since already sits on that
-	 *  source, so it has nothing to do (null). */
-	function rebuildPlan(meta: DocumentMeta, markdown: string): { markdown: string; sourceId: string } | null {
-		if (!meta.filenames.some(isNowebFile)) return null;
+	/** What a re-extraction needs. A .nw document first has its text converted
+	 *  (an old import holds the raw source) and gets a source named after that
+	 *  text; once it sits on that source there is nothing to do (null). Derived,
+	 *  never tracked. Any other document is always offered one: its stored text
+	 *  is extracted again under a fresh source. */
+	function rebuildPlan(meta: DocumentMeta, markdown: string): { markdown: string; sourceId: string; kind: "noweb" | "text" } | null {
+		if (!meta.filenames.some(isNowebFile)) return { markdown, sourceId: nextSourceId(meta.contentHash, meta.sourceId), kind: "text" };
 		const converted = isRawNoweb(markdown) ? nowebToMarkdown(markdown) : markdown;
 		const sourceId = documentIdFor({ contentHash: contentHash(converted) });
-		return meta.sourceId === sourceId ? null : { markdown: converted, sourceId };
+		return meta.sourceId === sourceId ? null : { markdown: converted, sourceId, kind: "noweb" };
 	}
 
-	/** REBUILD a .nw document: the text is converted at once, so search and the
+	/** REBUILD (re-extract) a document from its stored text. A .nw document has its text converted at once, so search and the
 	 *  reader improve right away, and its concepts are extracted again under a
 	 *  source of their own. The old source is given up only after EVERY chunk has
 	 *  succeeded and the new one holds a fair share of what the old one had; until
@@ -816,11 +817,11 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 
 	/** What the reader offers: the rebuild's size in extraction chunks, each one
 	 *  an extract and an audit (null = nothing to rebuild). */
-	function rebuildOffer(meta: DocumentMeta, markdown: string): { chunks: number } | null {
+	function rebuildOffer(meta: DocumentMeta, markdown: string): { chunks: number; kind: "noweb" | "text" } | null {
 		const plan = rebuildPlan(meta, markdown);
 		if (!plan) return null;
 		const { sections } = fingerprint(plan.markdown);
-		return { chunks: chunkDocument(plan.markdown, sections, deps.chunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens).length };
+		return { chunks: chunkDocument(plan.markdown, sections, deps.chunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens).length, kind: plan.kind };
 	}
 
 	// ── delete and rename ─────────────────────────────────────────────────────
@@ -869,7 +870,7 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 		remove,
 		rename,
 		list: (): DocumentSummary[] => store.listMetas().map(asSummary),
-		get: (id: string): { meta: DocumentSummary; markdown: string; rebuild?: { chunks: number }; removal: { concepts: number; shared: number } } | null => {
+		get: (id: string): { meta: DocumentSummary; markdown: string; rebuild?: { chunks: number; kind: "noweb" | "text" }; removal: { concepts: number; shared: number } } | null => {
 			const meta = store.getMeta(id);
 			const markdown = store.readMarkdown(id);
 			if (!meta || markdown === null) return null;
