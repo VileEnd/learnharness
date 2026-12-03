@@ -275,6 +275,13 @@ describe("board mode", () => {
 		const b = await mount();
 		assert.equal(b.q("canvas-object-ai_x_0")!.getAttribute("title"), "Written by the AI");
 		assert.equal(b.q("canvas-object-o1")!.getAttribute("title"), null);
+		// A visible AI chip in place of the generated id; a learner block keeps its id chip.
+		const ai = b.q("canvas-object-ai_x_0")!;
+		assert.equal(ai.querySelector('[data-testid="canvas-object-ai"]')?.textContent, "AI");
+		assert.doesNotMatch(ai.textContent ?? "", /ai_x_0/);
+		assert.match(ai.className, /border-l-3 border-l-\(--lh-accent\)(\s|$)/);
+		assert.equal(b.q("canvas-object-o1")!.querySelector('[data-testid="canvas-object-ai"]'), null);
+		assert.match(b.q("canvas-object-o1")!.textContent ?? "", /o1/);
 		await b.unmount();
 	});
 });

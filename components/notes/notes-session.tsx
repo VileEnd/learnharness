@@ -147,8 +147,9 @@ export function NotesLayout({ board, chat, wroteCanvas, error, onDismissError }:
 			aria-selected={tab === id}
 			onClick={() => setTab(id)}
 			className={cn(
-				"flex-1 cursor-pointer border-b-2 py-2 font-ui text-sm transition-colors",
-				tab === id ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+				// The active tab's underline sits over the tablist's own line (-mb-px), 3 px and in full ink.
+				"-mb-px flex-1 cursor-pointer border-b-[3px] py-2 font-ui text-sm transition-colors",
+				tab === id ? "border-foreground font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
 			)}
 		>
 			{label}
