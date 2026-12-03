@@ -3201,7 +3201,10 @@ describe("exercise rule", () => {
 	});
 	it("an exam or sheet that only asks is still linked: every task submits what it requires", () => {
 		assert.match(EXERCISE_RULE, /every task, also in an exam or sheet that only asks/);
-		// The bundling examples come from outside the learner's subjects, so they never read as "skip this topic".
+		// It overrides the core's "carries the source's arguments" test, which an exam's tasks never pass.
+		assert.match(EXERCISE_RULE, /arguments does not apply to them/);
+		assert.match(EXERCISE_RULE, /not only from the questions that state facts/);
+		// The bundling examples come from outside the learner's subjects.
 		assert.match(ONE_IDEA_RULE, /mitosis and meiosis/);
 	});
 });
