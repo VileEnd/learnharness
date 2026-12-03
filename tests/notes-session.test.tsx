@@ -317,7 +317,8 @@ describe("the notes page", () => {
 		await act(async () => srv.opens.forEach((open) => open())); // the first open: nothing missed
 		await act(async () => srv.opens.forEach((open) => open())); // a reconnect: the resync syncs the record
 		await act(async () => srv.handlers.get("record-changed")!(JSON.stringify({ chatId: "chat_x" })));
-		await act(async () => srv.handlers.get("turn-settled")?.(JSON.stringify({ chatId: "chat_x" })));
+		assert.ok(srv.handlers.has("turn-settled"), "the page listens for turn-settled, so the step below really fires");
+		await act(async () => srv.handlers.get("turn-settled")!(JSON.stringify({ chatId: "chat_x" })));
 		await settle(40);
 		assert.ok(srv.log.includes("GET /api/chats/chat_x"), "the record was synced");
 		assert.deepEqual(postsOf(srv), [], "no POST /api/chat");

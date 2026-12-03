@@ -115,7 +115,8 @@ export interface CanvasWorkspaceProps {
 	/** Board: bumped when the server board changed (the AI wrote); the board GETs and merges it. */
 	boardRefreshKey?: number;
 	/** Hands the host, once on mount, a getter for the current (committed) scene and `snapshot()`: the board as
-	 *  the engine holds it now, exported and POSTed to /drawings exactly as Submit does; resolves to the drawing id
+	 *  the engine holds it now (the board first flushes its pending save), exported and POSTed to /drawings exactly
+	 *  as Submit does; resolves to the drawing id
 	 *  (undefined for an empty scene) and throws when the upload fails. */
 	onSceneRef?: (get: () => DrawingScene, snapshot: () => Promise<string | undefined>) => void;
 }
@@ -427,7 +428,15 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	// uploadSnapshot is declared below (it reads the engine); the host's handle reads it through this ref.
 	const uploadSnapshotRef = useRef<() => Promise<string | undefined>>(async () => undefined);
 	useEffect(() => {
-		onSceneRef?.(() => engineRef.current?.getScene() ?? sceneRef.current, () => uploadSnapshotRef.current());
+		// The board saves its pending edits before the snapshot goes up, so the server draft the AI writes to during
+		// the turn already holds them (no merge needed for what was on screen when he sent).
+		onSceneRef?.(
+			() => engineRef.current?.getScene() ?? sceneRef.current,
+			async () => {
+				if (board) await saveNowRef.current();
+				return uploadSnapshotRef.current();
+			},
+		);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- handed over once per workspace instance
 	}, []);
 

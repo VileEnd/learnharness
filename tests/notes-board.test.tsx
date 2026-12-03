@@ -383,6 +383,21 @@ describe("board mode", () => {
 		await b.unmount();
 	});
 
+	it("the snapshot handle saves pending board edits before it uploads", async () => {
+		const srv = fakeServer(null);
+		let snap: (() => Promise<string | undefined>) | undefined;
+		const b = await mount({ onSceneRef: (_g, s) => (snap = s) });
+		await strokeDown(b.q("canvas-surface")!);
+		await strokeUp(b.q("canvas-surface")!);
+		assert.equal(srv.puts.length, 0, "the autosave has not run yet");
+		await act(async () => {
+			await snap!().catch(() => undefined);
+		});
+		assert.deepEqual(srv.puts.map((p) => p.status), [200]);
+		assert.deepEqual(ids(srv.scene), ["s1"]);
+		await b.unmount();
+	});
+
 	it("an AI block carries the provenance look", async () => {
 		fakeServer(scene(text("o1"), aiBlock()));
 		const b = await mount();
