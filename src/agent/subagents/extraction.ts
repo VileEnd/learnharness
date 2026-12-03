@@ -790,6 +790,10 @@ function runAuditor(
 		neverSubmitted: "the auditor never submitted a review",
 		extraTools: tools,
 		maxTurns: AUDITOR_MAX_TURNS,
+		// Its candidates are preloaded, so a review is normally one request
+		// (0.96.0 re-extraction: 67 auditor requests for 67 pieces): no
+		// cache write for that one request, despite the exploration tools.
+		uncachedFirstRequest: true,
 		prepareArguments: healStringifiedArrays,
 	});
 }

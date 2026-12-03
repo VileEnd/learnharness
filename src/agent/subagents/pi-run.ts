@@ -34,6 +34,10 @@ export interface SubagentRunOptions {
 	abortSignal?: AbortSignal;
 	/** Money channel: one call per model request. */
 	onUsage?: (usage: Usage) => void;
+	/** Drop the message cache breakpoint from the first request (see
+	 *  firstRequestWithoutMessageCache): only for runs that normally finish
+	 *  in one request. Absent = pi-ai's default caching. */
+	uncachedFirstRequest?: boolean;
 	/** Activity line per tool execution (job record progress). */
 	onToolStart?: (toolName: string, args: unknown) => void;
 	/** Per completed assistant message (extraction's step log). */
@@ -53,15 +57,19 @@ export interface SubagentRunResult {
 	text: string;
 }
 
-/** A sub-agent's first request writes no message cache (0.96.1). Most runs
- *  are a single request (extractor, auditor, describer, topicist), and on
- *  Anthropic a cache write costs 1.25x the input price while nothing ever
- *  reads it back: the one-off prompt was paying a quarter extra. The system
- *  prompt and the tools keep pi-ai's breakpoints, since that prefix repeats
- *  across every run of a role. From the second request on (an assistant
- *  message exists) pi-ai's default stands, so a run that takes more turns
- *  caches its history from then. Only the Anthropic Messages wire format is
- *  touched; undefined leaves the payload as pi-ai built it. */
+/** The first-request cache rule (0.96.1), for runs that opt in with
+ *  `uncachedFirstRequest`: the first request (no assistant message yet)
+ *  carries no message breakpoint. A run built to finish in one request
+ *  (a single submit) never reads its own prompt back, so writing it to the
+ *  cache paid 1.25x the input price (2x with 1h retention) for nothing; the
+ *  system prompt and tools keep pi-ai's breakpoints, since that prefix
+ *  repeats across every run of a role. The trade-off: a run that does take
+ *  a second request then writes the prompt at that request instead of
+ *  reading it, about 0.9x the prompt more than pi-ai's default. That is why
+ *  it is opt-in: runs that loop by design (digest lookups, research, demos)
+ *  keep the default. Only the Anthropic Messages wire format is touched
+ *  (Anthropic and OpenRouter's anthropic/* models); undefined leaves the
+ *  payload as pi-ai built it. */
 export function firstRequestWithoutMessageCache(payload: unknown, model: { api?: string }): unknown {
 	if (model.api !== "anthropic-messages") return undefined;
 	const messages = (payload as { messages?: unknown }).messages;
@@ -118,7 +126,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 			tools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: withFirstRequestCacheRule(engine.streamFn),
+		streamFn: opts.uncachedFirstRequest ? withFirstRequestCacheRule(engine.streamFn) : engine.streamFn,
 		prepareRequest: async () => {
 			if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 		},

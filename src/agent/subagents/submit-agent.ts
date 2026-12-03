@@ -76,6 +76,10 @@ export async function runSubmitAgent<T>(opts: {
 	 *  a problem string yields an isError result (invalidInputResult) →
 	 *  the model retries within maxTurns. null = accept. */
 	validate?: (value: T) => string | null;
+	/** The first-request cache rule (runSubagent's uncachedFirstRequest).
+	 *  Default: on for a bare submit (no extraTools), which finishes in one
+	 *  request unless it has to retry; off when extra tools make it a loop. */
+	uncachedFirstRequest?: boolean;
 }): Promise<T> {
 	let submitted: T | undefined;
 	const result = await runSubagent(
@@ -112,6 +116,7 @@ export async function runSubmitAgent<T>(opts: {
 			systemPrompt: opts.systemPrompt,
 			prompt: opts.prompt,
 			maxTurns: opts.maxTurns ?? 4,
+			uncachedFirstRequest: opts.uncachedFirstRequest ?? opts.extraTools === undefined,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
 			onAssistantMessage: (message, step) =>

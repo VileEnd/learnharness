@@ -1461,7 +1461,8 @@ describe("prompts name the library", () => {
 			assert.match(instructions, /exams, past exams or exercise sheets/, `${kind} looks for his exams`);
 			assert.match(instructions, /kind and difficulty/, `${kind} shapes its checks or problems like the exam's tasks`);
 		}
-		assert.match(composeInstructions("teacher"), /never hand him an exam's solution/);
+		assert.match(composeInstructions("teacher"), /an exam's solution, from a solution document or your own, only when he explicitly asks for it/);
+		assert.match(composeInstructions("practice"), /never pose an exam's task itself unless he brings it/);
 	});
 
 	it("the library prompts cite the library tools by their exact names", () => {

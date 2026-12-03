@@ -2961,6 +2961,7 @@ describe("notes import completion and retry reliability", () => {
 		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), (error) => {
 			assert.ok(error instanceof NotesImportError);
 			assert.equal(error.outcome, "partial");
+			assert.equal(error.message, "You've reached this month's spending limit ($5). Ask your admin to raise it.");
 			assert.ok(policyRefusalOf(error) instanceof MonthlyCapReachedError);
 			return true;
 		});
