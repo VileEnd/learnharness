@@ -13,7 +13,7 @@ import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, PlanTree, TurnUsage } from "../core/contracts.ts";
-import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
+import { CURRENT_CHAT_VERSION, chatVersionFor } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, activeWorkOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
@@ -48,15 +48,15 @@ function createChat(title: string, kind?: "practice" | "notes"): ChatRecord {
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record);
 	emit("chats-changed", {});
-	return { ...record, version: CURRENT_CHAT_VERSION }; // the in-memory twin of what landed on disk
+	return { ...record, version: chatVersionFor(record.kind) }; // the in-memory twin of what landed on disk
 }
 
 /** THE WRITE CHOKE POINT (schema-versioning wave, owner 2026-10-10): every
- *  record persist goes through here and carries the CURRENT version stamp —
+ *  record persist goes through here and carries its version stamp (chatVersionFor: notes 2, else 1) —
  *  lazy migration means existing files only get stamped on their next write.
  *  A future-version guard lives on the read side (getChat). */
 function writeChat(record: ChatRecord): void {
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"));
+	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: chatVersionFor(record.kind) }, null, "\t"));
 }
 
 function getChat(id: string): ChatRecord | null {

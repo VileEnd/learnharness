@@ -68,6 +68,21 @@ test("chats: a NEWER-stamped record is refused honestly (the downgrade scenario)
 	assert.equal(onDisk.version, 99, "the future record survives untouched");
 });
 
+test("chats: a notes record is stamped version 2, a teach or practice one 1; version 2 reads, version 3 is refused (Ruling R11)", () => {
+	const notes = chatStore.createChat("notes stamp", "notes");
+	assert.equal(notes.version, 2);
+	const disk = (id: string) => JSON.parse(fs.readFileSync(path.join(TMP_DATA, "chats", `${id}.json`), "utf8")) as { version: number };
+	assert.equal(disk(notes.id).version, 2);
+	chatStore.saveMessages(notes.id, []);
+	assert.equal(disk(notes.id).version, 2, "every write keeps the notes stamp");
+	assert.equal(chatStore.getChat(notes.id)?.kind, "notes", "this build reads its own v2");
+	assert.equal(disk(chatStore.createChat("teach stamp").id).version, 1);
+	assert.equal(disk(chatStore.createChat("practice stamp", "practice").id).version, 1);
+	const id = "chat_future000_stamp3";
+	fs.writeFileSync(path.join(TMP_DATA, "chats", `${id}.json`), JSON.stringify({ id, title: "v3", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [], version: 3 }), "utf-8");
+	assert.equal(chatStore.getChat(id), null);
+});
+
 // ── the graph family: the lazy format.json sidecar ──────────────────────────
 
 test("graph: reads never write — no sidecar appears from reading alone", () => {
