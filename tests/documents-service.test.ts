@@ -178,6 +178,23 @@ describe("pdf", () => {
 		assert.deepEqual([again!.kind, again!.verdict.status, again!.verdict.of?.id], ["pdf", "duplicate", t!.docId]);
 	});
 
+	it("a PDF import keeps the uploaded original beside its text", async () => {
+		const side = sidecar(ocrMarkdown("Kept original", prose(100)));
+		const { service } = harness({ ocr: side.ocr });
+		const file = pdf("keep.pdf", "orig1");
+		const [t] = await service.importFiles([file]);
+		await t!.completion!;
+		const stored = fs.readFileSync(path.join(TMP_DATA, "documents", t!.docId!, "original.pdf"));
+		assert.deepEqual(new Uint8Array(stored), file.bytes);
+	});
+
+	it("a text import writes no original", async () => {
+		const { service } = harness();
+		const [t] = await service.importFiles([md("plain.md", `# Plain\n\n${prose(120)}`)]);
+		await t!.completion!;
+		assert.equal(fs.existsSync(path.join(TMP_DATA, "documents", t!.docId!, "original.pdf")), false);
+	});
+
 	it("a scan whose text duplicates another document is skipped unless replace / new was chosen", async () => {
 		const body = prose(100);
 		const side = sidecar(ocrMarkdown("Same text", body));

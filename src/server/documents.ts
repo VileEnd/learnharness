@@ -639,6 +639,11 @@ export function createDocumentService(deps: DocumentServiceDeps) {
 				sourceId: attachTo,
 			});
 			store.save(meta, markdown);
+			try {
+				store.saveOriginal(meta.id, file.bytes, "pdf");
+			} catch (err) {
+				console.warn(`[documents] could not keep the original of ${meta.id}`, err); // the text is stored; a later re-OCR just needs a re-upload
+			}
 			return attachTo ? adopt(meta) : extractStored(meta, file.name, markdown, prior);
 		}, stem(file.name));
 		return { index, name: file.name, outcome: "started", docId: targetId ?? documentIdFor({ pdfSha256 }), title: stem(file.name), completion };
