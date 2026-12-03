@@ -7,7 +7,7 @@
 	"mutate": [
 		"src/core/notes-canvas.ts",
 		"components/notes/board-ink.ts",
-		"components/canvas/draft.ts:41-70"
+		"components/canvas/draft.ts:44-73"
 	],
 	"tempDirName": ".stryker-tmp",
 	"inPlace": false,

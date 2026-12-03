@@ -126,3 +126,29 @@ test("near a shape anchors on its endpoints; an empty stroke is no anchor and no
 	const [c] = placeBlocks(scene(empty, text("o1", 5, 5)), [{ type: "text", source: "x", near: { stroke: "e1" } }, { type: "text", source: "y" }], ids);
 	assert.deepEqual([box(c!).x, box(c!).y], [5, 87], "no anchor: below the others");
 });
+
+test("height estimate: lines wrap at about 42 characters of the 360 px width", () => {
+	const h = (source: string, type: "text" | "markdown" | "latex" = "text") => box(placeBlocks(scene(), [{ type, source }], ids)[0]!).h;
+	assert.equal(h("x".repeat(42)), 28 + 24);
+	assert.equal(h("x".repeat(43)), 28 * 2 + 24);
+	assert.equal(h(`${"x".repeat(100)}\n\nend`), 28 * (3 + 1 + 1) + 24, "an empty line is still a line");
+	assert.equal(h("x".repeat(43), "latex"), 28 * 2 + 24);
+});
+
+test("height estimate: markdown headings and $$ display math add height; plain text does not", () => {
+	const h = (source: string, type: "text" | "markdown" = "markdown") => box(placeBlocks(scene(), [{ type, source }], ids)[0]!).h;
+	assert.equal(h("# Title\nbody"), 28 * 2 + 24 + 16);
+	assert.equal(h("###### Six\n####### seven\n#nospace"), 28 * 3 + 24 + 16);
+	assert.equal(h("# Title\nbody", "text"), 28 * 2 + 24);
+	assert.equal(h("$$x^2$$"), 28 + 24 + 32);
+	assert.equal(h("$$\nx\n$$ and $$y$$"), 28 * 3 + 24 + 32 * 2);
+	assert.equal(h("$$ x"), 28 + 24, "an unclosed $$ is no display");
+	assert.equal(h("$$x$$", "text"), 28 + 24);
+});
+
+test("height estimate: capped at 640 for text and tables", () => {
+	const [t, tb] = placeBlocks(scene(), [{ type: "text", source: "x\n".repeat(100) }, { type: "table", cells: Array.from({ length: 50 }, () => ["a"]) }], ids);
+	assert.equal(box(t!).h, 640);
+	assert.equal(box(tb!).h, 640);
+	assert.equal(box(placeBlocks(scene(), [{ type: "text", source: "x\n".repeat(21) }], ids)[0]!).h, 22 * 28 + 24, "just under the cap");
+});

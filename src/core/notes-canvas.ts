@@ -87,6 +87,14 @@ const BLOCK_WIDTH = 360;
 const BLOCK_GAP = 32;
 const LINE_HEIGHT = 28;
 const BLOCK_PAD = 24;
+/** About how many characters fit one line of a 360 px block (the text wraps there). */
+const WRAP_CHARS = 42;
+/** A markdown heading renders taller than a body line. */
+const HEADING_EXTRA = 16;
+/** A `$$…$$` display formula takes its own spaced line. */
+const DISPLAY_MATH_EXTRA = 32;
+/** No estimate grows a block past this; a longer one scrolls inside. */
+const MAX_BLOCK_HEIGHT = 640;
 
 /** The `canvas_write` tool's input schema. */
 export const canvasWriteInputSchema = Type.Object({
@@ -142,9 +150,19 @@ export function canvasWriteProblems(input: CanvasWriteInput, scene: DrawingScene
 	return problems;
 }
 
+/** The block's height, estimated from its content: wrapped lines at the block width, plus headings and display math
+ *  (markdown), capped at MAX_BLOCK_HEIGHT. */
 function blockHeight(b: CanvasWriteInput["blocks"][number]): number {
-	if (b.type === "table") return LINE_HEIGHT * (b.cells?.length ?? 0) + BLOCK_PAD;
-	return LINE_HEIGHT * Math.max(1, (b.source ?? "").split("\n").length) + BLOCK_PAD;
+	if (b.type === "table") return Math.min(MAX_BLOCK_HEIGHT, LINE_HEIGHT * (b.cells?.length ?? 0) + BLOCK_PAD);
+	const source = b.source ?? "";
+	let rows = 0;
+	let extra = 0;
+	for (const line of source.split("\n")) {
+		rows += Math.max(1, Math.ceil(line.length / WRAP_CHARS));
+		if (b.type === "markdown" && /^#{1,6}\s/.test(line)) extra += HEADING_EXTRA;
+	}
+	if (b.type === "markdown") extra += Math.floor((source.match(/\$\$/g) ?? []).length / 2) * DISPLAY_MATH_EXTRA;
+	return Math.min(MAX_BLOCK_HEIGHT, LINE_HEIGHT * rows + BLOCK_PAD + extra);
 }
 
 const intersects = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
