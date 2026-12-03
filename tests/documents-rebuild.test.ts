@@ -409,9 +409,16 @@ describe("POST /api/documents/[id]/rebuild", () => {
 			return { nodes: 1, chains: 0 };
 		};
 		assert.equal((await post(OLD_ID)).status, 202);
-		for (let i = 0; i < 100 && documentStore.getMeta(OLD_ID)!.sourceId === OLD_SOURCE; i++) await new Promise((resolve) => setTimeout(resolve, 5));
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		assert.equal((await post(OLD_ID)).status, 409);
+		// Ask again until the first run has finished (busy no longer): then it is "nothing to rebuild".
+		let again = await post(OLD_ID);
+		let body = (await again.json()) as { code?: string };
+		for (let i = 0; i < 200 && body.code === "busy"; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			again = await post(OLD_ID);
+			body = (await again.json()) as { code?: string };
+		}
+		assert.equal(again.status, 409);
+		assert.equal(body.code, "not_rebuildable");
 	});
 
 	it("answers 202 at once; the work carries on and finishes in the background", async () => {
