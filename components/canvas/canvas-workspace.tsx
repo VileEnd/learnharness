@@ -43,15 +43,15 @@ import { isTopModal, useModal } from "@/components/ui/use-modal";
 import type { Viewport } from "@/components/pan-zoom";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
-import { hintsFor, isInputBoundary, latestTaskMarks, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
+import { drawingIdsOfRecord, hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
 import { CanvasEngine, type CanvasTool } from "./canvas-engine";
 import { fitImageSize, PALETTE_NAMES, revealView, screenColor } from "./geometry";
 import { CanvasObjectsLayer, uploadAsset } from "./canvas-objects";
 import { TeacherInk, teacherInkBoxes, teacherNoteSides } from "./teacher-ink";
 import type { Side } from "./note-layout.ts";
-import { useDrawingScene } from "./use-drawing-scene";
+import { useDrawingScene, useDrawingScenes } from "./use-drawing-scene";
 import { HintStrip, HintsButton } from "./hints";
-import { mergeBoardConflict, pickDraft, readConflict, readLocalDraft, writeLocalDraft, type ServerDraft } from "./draft";
+import { mergeBoardConflict, pickBoardDraft, pickDraft, readConflict, readLocalDraft, writeLocalDraft, type ServerDraft } from "./draft";
 import { notesMarksOf, type BoardMarks } from "@/components/notes/board-ink";
 
 export const AUTOSAVE_MS = 2000;
@@ -223,21 +223,30 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		!free && !board && !embedded,
 	);
 
+	// The local mirror; the board's also carries the merge base, so unsaved edits survive a newer server board on reopen.
+	const mirror = useCallback(
+		(scene: DrawingScene, rev: number, dirty: boolean) => writeLocalDraft(chatId, callId, { scene, rev, dirty, ...(board ? { base: baseRef.current } : {}) }),
+		[chatId, callId, board],
+	);
+
 	// ── board: adopt a newer server draft, merged with the local board; never mid-stroke ──
 	const adoptServer = useCallback((): boolean => {
 		const server = pendingServerRef.current;
 		if (!server || engineRef.current?.isGesturing()) return false;
 		pendingServerRef.current = null;
-		const merged = mergeBoardConflict(baseRef.current, sceneRef.current, server);
+		const base = baseRef.current;
+		const merged = mergeBoardConflict(base, sceneRef.current, server);
 		baseRef.current = server.scene;
 		revRef.current = merged.rev;
 		sceneRef.current = merged.scene;
-		engineRef.current?.setScene(merged.scene);
+		// The history stays: each undo/redo entry is rebased onto the server board, so undo takes back his last
+		// edit and keeps what the AI wrote.
+		engineRef.current?.mergeScene(merged.scene, (entry) => mergeScenes(base, entry, server.scene));
 		setScene(merged.scene);
 		dirtyRef.current = merged.save;
-		writeLocalDraft(chatId, callId, { scene: merged.scene, rev: merged.rev, dirty: merged.save });
+		mirror(merged.scene, merged.rev, merged.save);
 		return merged.save;
-	}, [chatId, callId]);
+	}, [mirror]);
 	const scheduleSave = useCallback(() => {
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		saveTimer.current = setTimeout(() => void saveNowRef.current(), AUTOSAVE_MS);
@@ -263,9 +272,9 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				baseRef.current = snapshot;
 				if (sceneRef.current === snapshot) {
 					dirtyRef.current = false;
-					writeLocalDraft(chatId, callId, { scene: snapshot, rev, dirty: false });
+					mirror(snapshot, rev, false);
 				} else {
-					writeLocalDraft(chatId, callId, { scene: sceneRef.current, rev, dirty: true });
+					mirror(sceneRef.current, rev, true);
 				}
 			} else if (res.status === 409) {
 				const cur = readConflict(await res.json().catch(() => null));
@@ -290,7 +299,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 					sceneRef.current = cur.scene;
 					engineRef.current?.setScene(cur.scene);
 					setScene(cur.scene);
-					writeLocalDraft(chatId, callId, { scene: cur.scene, rev: cur.rev, dirty: false });
+					mirror(cur.scene, cur.rev, false);
 					setNotice("Updated from your other device");
 				}
 			}
@@ -305,7 +314,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			pendingRefreshRef.current = false;
 			void refreshRef.current();
 		}
-	}, [chatId, callId, board, adoptServer, scheduleSave]);
+	}, [chatId, callId, board, adoptServer, scheduleSave, mirror]);
 	const saveNowRef = useRef(saveNow);
 	saveNowRef.current = saveNow;
 
@@ -314,10 +323,10 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			sceneRef.current = next;
 			setScene(next);
 			dirtyRef.current = true;
-			writeLocalDraft(chatId, callId, { scene: next, rev: revRef.current, dirty: true });
+			mirror(next, revRef.current, true);
 			if (!unreadableRef.current) scheduleSave();
 		},
-		[chatId, callId, scheduleSave],
+		[mirror, scheduleSave],
 	);
 
 	// ── board: the server board changed (boardRefreshKey): GET it and merge ──
@@ -356,6 +365,22 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	};
 	const onGestureEndRef = useRef(onGestureEnd);
 	onGestureEndRef.current = onGestureEnd;
+	// Best effort on the way out (tab closed, app switched away on a phone): send unsaved board edits now. The
+	// response is lost with the page; the mirror and its merge base cover a send that fails.
+	useEffect(() => {
+		if (!board) return;
+		const onHide = () => {
+			if (!dirtyRef.current || unreadableRef.current) return;
+			void fetch(`/api/chats/${encodeURIComponent(chatId)}/drawings/drafts/${encodeURIComponent(callId)}`, {
+				method: "PUT",
+				keepalive: true,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ scene: sceneRef.current, baseRev: revRef.current }),
+			}).catch(() => {});
+		};
+		window.addEventListener("pagehide", onHide);
+		return () => window.removeEventListener("pagehide", onHide);
+	}, [board, chatId, callId]);
 	useEffect(() => {
 		onSceneRef?.(() => sceneRef.current);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- handed over once per workspace instance
@@ -384,15 +409,19 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				/* offline: the local mirror carries the scene */
 			}
 			if (cancelled) return;
-			const picked = pickDraft(server, readLocalDraft(chatId, callId));
+			const local = readLocalDraft(chatId, callId);
+			// The board merges unsaved local edits onto a server board that moved on while it was closed.
+			const picked = board ? pickBoardDraft(server, local) : pickDraft(server, local);
 			if (server) baseRef.current = server.scene;
+			if (picked && "base" in picked) baseRef.current = picked.base;
 			if (picked) {
 				revRef.current = picked.rev;
 				sceneRef.current = picked.scene;
 				engine.setScene(picked.scene);
 				setScene(picked.scene);
 				// Local edits the server never saw go up on the next tick.
-				if (picked.from === "local") {
+				if (picked.from === "local" || picked.from === "merged") {
+					if (picked.from === "merged") mirror(picked.scene, picked.rev, true);
 					dirtyRef.current = true;
 					saveTimer.current = setTimeout(() => void saveNowRef.current(), AUTOSAVE_MS);
 				}
@@ -558,7 +587,10 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		if (!canCheck) return;
 		onCheck?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
 	};
-	const boardMarks = useMemo<BoardMarks[]>(() => (board ? notesMarksOf(messages, scene) : []), [board, messages, scene]);
+	// The marked snapshots' scenes: a mark counts only while its target is still the object the tutor saw.
+	const snapshotIds = useMemo(() => (board ? drawingIdsOfRecord(messages) : []), [board, messages]);
+	const snapshots = useDrawingScenes(chatId, snapshotIds);
+	const boardMarks = useMemo<BoardMarks[]>(() => (board ? notesMarksOf(messages, scene, snapshots) : []), [board, messages, scene, snapshots]);
 	const dismissMarks = (markCallId: string) => {
 		const cur = sceneRef.current;
 		const dismissed = [...new Set([...(cur.dismissed ?? []), markCallId])].sort();

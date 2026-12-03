@@ -11,6 +11,7 @@ import { afterEach, before, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import { annotationsOf, drawingIdsOfRecord, resolveTargetRect, type DrawingObject, type DrawingScene } from "../src/core";
 import { patchObject } from "../components/canvas/object-edit.ts";
+import { pickBoardDraft } from "../components/canvas/draft.ts";
 
 (globalThis as Record<string, unknown>).React = React;
 const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -54,9 +55,11 @@ const stroke = (id: string): DrawingObject => ({ id, z: 1, type: "stroke", brush
 
 /** The board draft endpoint: rev 0 = no draft (404), stale baseRev = 409 with the current draft, unreadable = 409 without one. */
 function fakeServer(initial: DrawingScene | null) {
-	const srv = { scene: initial ?? scene(), rev: initial ? 1 : 0, unreadable: false, puts: [] as Array<{ scene: DrawingScene; baseRev: number; status: number }>, gets: 0 };
+	const srv = { scene: initial ?? scene(), rev: initial ? 1 : 0, unreadable: false, snapshots: {} as Record<string, DrawingScene>, puts: [] as Array<{ scene: DrawingScene; baseRev: number; status: number }>, gets: 0 };
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
+		const snap = /\/drawings\/(drw_\w+)$/.exec(url);
+		if (snap && srv.snapshots[snap[1]!]) return Response.json({ scene: srv.snapshots[snap[1]!] });
 		if (!url.endsWith("/drawings/drafts/board")) return Response.json({ error: "Not found" }, { status: 404 });
 		if (!init?.method || init.method === "GET") {
 			srv.gets++;
@@ -77,8 +80,15 @@ function fakeServer(initial: DrawingScene | null) {
 	return srv;
 }
 
-const settle = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+/** Let effects, fetches and renders run: macrotask turns via setImmediate, which mock.timers leaves alone. */
+const settle = (turns = 10) => act(async () => { for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r)); });
 const AFTER_AUTOSAVE = 2200;
+type Timers = { tick: (ms: number) => void };
+/** Past the 2 s autosave on the mocked clock, then let the save (and a retry) finish. */
+async function autosave(timers: Timers) {
+	await act(async () => timers.tick(AFTER_AUTOSAVE));
+	await settle(30);
+}
 
 type BoardProps = Partial<React.ComponentProps<Mod["CanvasWorkspace"]>>;
 async function mount(props: BoardProps = {}) {
@@ -180,27 +190,29 @@ describe("board mode", () => {
 		await b.unmount();
 	});
 
-	it("a 409 on save is merged and retried once, and ends saved with both sides", async () => {
+	it("a 409 on save is merged and retried once, and ends saved with both sides", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
 		const srv = fakeServer(null);
 		const b = await mount();
 		await strokeDown(b.q("canvas-surface")!);
 		await strokeUp(b.q("canvas-surface")!);
 		srv.scene = scene(aiBlock());
 		srv.rev = 1;
-		await settle(AFTER_AUTOSAVE);
+		await autosave(t.mock.timers);
 		assert.deepEqual(srv.puts.map((p) => p.status), [409, 200]);
 		assert.deepEqual(ids(srv.scene), ["ai_x_0", "s1"]);
 		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
 		await b.unmount();
 	});
 
-	it("an unreadable board stops autosave, keeps the local mirror and says so", async () => {
+	it("an unreadable board stops autosave, keeps the local mirror and says so", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
 		const srv = fakeServer(null);
 		srv.unreadable = true;
 		const b = await mount();
 		await strokeDown(b.q("canvas-surface")!);
 		await strokeUp(b.q("canvas-surface")!);
-		await settle(AFTER_AUTOSAVE);
+		await autosave(t.mock.timers);
 		assert.equal(srv.puts.length, 1);
 		assert.match(b.host.textContent ?? "", /This canvas couldn't be read\./);
 		await act(async () => {
@@ -208,12 +220,33 @@ describe("board mode", () => {
 			fire(b.q("canvas-surface")!, "pointermove", ptr(140, 140));
 			fire(b.q("canvas-surface")!, "pointerup", ptr(140, 140));
 		});
-		await settle(AFTER_AUTOSAVE);
+		await autosave(t.mock.timers);
 		assert.equal(srv.puts.length, 1, "never PUT again over it");
 		const mirror = JSON.parse(store.get("lh:draft:c1:board") ?? "null") as { scene: DrawingScene } | null;
 		assert.deepEqual(ids(mirror!.scene), ["s1", "s2"]);
 		await b.unmount();
 		assert.equal(srv.puts.length, 1, "not even on unmount");
+	});
+
+	it("undo after an AI write takes back his last stroke and keeps the AI block (history rebased, not cleared)", async () => {
+		const srv = fakeServer(null);
+		const b = await mount({ boardRefreshKey: 0 });
+		for (const at of [10, 100]) {
+			await act(async () => {
+				fire(b.q("canvas-surface")!, "pointerdown", ptr(at, at));
+				fire(b.q("canvas-surface")!, "pointermove", ptr(at + 30, at + 30));
+				fire(b.q("canvas-surface")!, "pointerup", ptr(at + 30, at + 30));
+			});
+		}
+		srv.scene = scene(aiBlock());
+		srv.rev = 1;
+		await b.rerender({ boardRefreshKey: 1 });
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1", "s2"]);
+		await click(b.q("canvas-undo")!);
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
+		await click(b.q("canvas-redo")!);
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1", "s2"]);
+		await b.unmount();
 	});
 
 	it("an AI block carries the provenance look", async () => {
@@ -234,6 +267,8 @@ const annotate = (callId: string, drawingId: string, marks: unknown[]) => [
 ];
 
 describe("notesMarksOf (Review Focus 2)", () => {
+	const snap = scene(text("o1"), text("o2"), text("o9"), stroke("s7"));
+	const snaps = new Map([["drw_1", snap]]);
 	const record = [
 		snapshot("drw_1"),
 		...annotate("call_a", "drw_1", [{ kind: "circle", target: { object: "o1" } }, { kind: "cross", target: { object: "o9" } }]),
@@ -246,7 +281,7 @@ describe("notesMarksOf (Review Focus 2)", () => {
 	});
 	it("drops a mark on a deleted object and keeps a moved one at its board position", () => {
 		const board = scene(text("o1", 500, 400), text("o2"));
-		const out = notesMarksOf(record, board);
+		const out = notesMarksOf(record, board, snaps);
 		const a = out.find((e) => e.callId === "call_a")!;
 		assert.deepEqual(a.marks, [{ kind: "circle", target: { object: "o1" } }], "o9 is gone");
 		const r = resolveTargetRect({ object: "o1" }, a.scene, a.box)!;
@@ -254,17 +289,25 @@ describe("notesMarksOf (Review Focus 2)", () => {
 		assert.ok(!out.some((e) => e.callId === "call_c"), "a cell mark and an arrow with a missing end are dropped");
 	});
 	it("skips a dismissed call id", () => {
-		const out = notesMarksOf(record, { ...scene(text("o1"), text("o2")), dismissed: ["call_b"] });
+		const out = notesMarksOf(record, { ...scene(text("o1"), text("o2")), dismissed: ["call_b"] }, snaps);
 		assert.deepEqual(out.map((e) => e.callId), ["call_a"]);
+	});
+	it("a stroke erased and redrawn under the same id is not the marked one; an unloaded snapshot draws nothing", () => {
+		const crossed = [snapshot("drw_1"), ...annotate("call_x", "drw_1", [{ kind: "cross", target: { stroke: "s7" } }])];
+		assert.equal(notesMarksOf(crossed, scene(stroke("s7")), snaps).length, 1, "the same stroke keeps its mark");
+		const redrawn = { ...stroke("s7"), points: [[200, 200, 0.5], [260, 210, 0.5]] } as DrawingObject;
+		assert.deepEqual(notesMarksOf(crossed, scene(redrawn), snaps), []);
+		assert.deepEqual(notesMarksOf(crossed, scene(stroke("s7")), new Map()), [], "snapshot not loaded yet");
 	});
 	it("dismissing a note adds its call id to dismissed and saves", async () => {
 		const srv = fakeServer(scene(text("o1"), text("o2", 300, 0)));
+		srv.snapshots.drw_1 = snap;
 		const b = await mount({ messages: record });
 		assert.ok(b.q("board-ink"), "the marks are drawn");
 		await click(b.q("board-ink-dismiss-call_b")!);
 		assert.deepEqual(b.scene().dismissed, ["call_b"]);
 		assert.ok(!b.q("board-ink-dismiss-call_b"), "the note is gone");
-		await settle(50);
+		await settle();
 		assert.deepEqual(srv.scene.dismissed, ["call_b"], "saved");
 		await b.unmount();
 	});
@@ -275,5 +318,26 @@ describe("object edits keep provenance", () => {
 		const moved = patchObject(scene(aiBlock()), "ai_x_0", { x: 40, y: 50, w: 400, h: 60 });
 		assert.equal(moved.objects[0]!.by, "ai");
 		assert.equal((moved.objects[0] as { x: number }).x, 40);
+	});
+});
+
+describe("pickBoardDraft", () => {
+	it("merges unsaved local strokes onto a server board the AI wrote to while closed", () => {
+		const base = scene(stroke("s1"));
+		const local = { scene: scene(stroke("s1"), stroke("s2")), rev: 1, dirty: true, base };
+		const server = { scene: scene(stroke("s1"), aiBlock()), rev: 2 };
+		const picked = pickBoardDraft(server, local)!;
+		assert.equal(picked.from, "merged");
+		assert.equal(picked.rev, 2);
+		assert.deepEqual(ids(picked.scene), ["ai_x_0", "s1", "s2"]);
+		assert.deepEqual(picked.base, server.scene);
+	});
+	it("a legacy mirror without base keeps pickDraft's rule; an offline open continues from the mirror's base", () => {
+		const local = { scene: scene(stroke("s1"), stroke("s2")), rev: 1, dirty: true };
+		assert.equal(pickBoardDraft({ scene: scene(aiBlock()), rev: 2 }, local)!.from, "server");
+		const base = scene(stroke("s1"));
+		const offline = pickBoardDraft(null, { ...local, base })!;
+		assert.equal(offline.from, "local");
+		assert.deepEqual(offline.base, base);
 	});
 });

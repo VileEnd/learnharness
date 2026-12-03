@@ -35,3 +35,21 @@ export function useDrawingScene(chatId: string, drawingId: string | undefined): 
 	}, [chatId, drawingId]);
 	return scene;
 }
+
+/** The scenes of several drawings, by id, each added as it loads (the same cache). Missing = not loaded (yet). */
+export function useDrawingScenes(chatId: string, drawingIds: readonly string[]): ReadonlyMap<string, DrawingScene> {
+	const key = drawingIds.join(",");
+	const [scenes, setScenes] = useState<ReadonlyMap<string, DrawingScene>>(() => new Map());
+	useEffect(() => {
+		let live = true;
+		for (const id of key ? key.split(",") : []) {
+			void load(chatId, id).then((s) => {
+				if (live && s) setScenes((prev) => (prev.get(id) === s ? prev : new Map(prev).set(id, s)));
+			});
+		}
+		return () => {
+			live = false;
+		};
+	}, [chatId, key]);
+	return scenes;
+}

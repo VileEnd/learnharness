@@ -131,6 +131,16 @@ export class CanvasEngine {
 	getScene(): DrawingScene {
 		return this.scene;
 	}
+	/** A scene merged in from elsewhere (the board's server draft): the history is kept, every undo and redo entry
+	 *  rebased through `rebase`, so undo still steps back through HIS edits without dropping what was merged in.
+	 *  Like setScene, no onChange (the owner already knows). Never call it mid-gesture (isGesturing). */
+	mergeScene(next: DrawingScene, rebase: (entry: DrawingScene) => DrawingScene): void {
+		this.undoStack = this.undoStack.map(rebase);
+		this.redoStack = this.redoStack.map(rebase);
+		this.scene = next;
+		this.dirtyStatic = this.dirtyLive = true;
+		this.schedule();
+	}
 	/** A stroke, shape or erase is in progress: setScene now would drop it (the board defers its merges). */
 	isGesturing(): boolean {
 		return this.drawing !== null || this.erasing !== null;
