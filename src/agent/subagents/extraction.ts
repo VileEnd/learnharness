@@ -543,8 +543,10 @@ export const EXERCISE_RULE =
 	"ideas a correct solution rests on: the definitions, methods and results it requires, each stated in general form as " +
 	"a reference would state it. Submit those; they are matched to the learner's existing concepts, which is how the " +
 	"exercise gets linked to what it practises. Do this for every task, also in an exam or sheet that only asks and never " +
-	"explains: name what each task requires (the definition it applies, the method or algorithm it runs, the result it " +
-	"uses), even when the document states none of it. Course organisation - dates, deadlines, points, grading and bonus rules, " +
+	"explains: the ideas a task requires are findings of the document even though it argues none of them, so the test " +
+	"that an idea must carry the source's arguments does not apply to them. A stretch of tasks yields findings from " +
+	"every task (the definitions it applies, the methods or algorithms it runs, the results it uses), not only from the " +
+	"questions that state facts. Course organisation - dates, deadlines, points, grading and bonus rules, " +
 	"contacts, how the course runs - is not knowledge either: drop it.";
 
 /** One idea per proposition, under the name the subject uses (0.96.1):
@@ -553,8 +555,8 @@ export const EXERCISE_RULE =
  *  the learner's script and stands apart from it. Larger stretches (0.96.0
  *  packing) also tempted the extractor to fold small general rules into the
  *  result they serve. Documents and notes only. The examples come from
- *  outside the learner's subjects (0.96.2): course-specific ones read as
- *  "skip this topic", and an exam on exactly those topics lost its links. */
+ *  outside the learner's subjects (0.96.2); the 0.96.3 tests showed they
+ *  were not why an exam lost its tasks (see EXERCISE_RULE). */
 export const ONE_IDEA_RULE =
 	"ONE IDEA PER PROPOSITION, UNDER ITS STANDARD NAME. A proposition whose name joins several ideas (\"mitosis and " +
 	"meiosis\", \"oxidation/reduction\") is several propositions: submit each on its own. Name each with the " +
