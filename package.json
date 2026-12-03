@@ -28,6 +28,7 @@
 		"test": "NODE_ENV=test tsx --import ./tests/setup.ts --test tests/*.test.ts tests/*.test.tsx",
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
+		"rig": "tsx scripts/extraction-rig/compare.ts",
 		"dev:fresh": "bash scripts/dev-fresh.sh"
 	},
 	"dependencies": {

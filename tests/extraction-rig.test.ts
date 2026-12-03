@@ -22,6 +22,7 @@ import {
 import { relayFetch } from "../scripts/extraction-rig/relay-fetch.ts";
 import { loadRigEnv, parseCases } from "../scripts/extraction-rig/config.ts";
 import { buildStretch, resolveAnchors } from "../scripts/extraction-rig/stretch.ts";
+import { estimateUsd } from "../scripts/extraction-rig/compare.ts";
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -69,6 +70,7 @@ const run = (concepts: number, extra: Partial<RunMetrics> = {}): RunMetrics => (
 	concepts,
 	new: 0,
 	linked: 0,
+	twinLinked: 0,
 	linkRate: 0,
 	sectionsHit: 0,
 	sectionsTotal: 0,
@@ -197,5 +199,23 @@ describe("extraction rig: a case's stretch and anchors", () => {
 		];
 		assert.deepEqual(resolveAnchors(nodes, ["FIRST-Menge", "Dominator"]), { "FIRST-Menge": ["n1"], Dominator: ["n2", "n3"] });
 		assert.throws(() => resolveAnchors(nodes, ["FOLLOW-Menge"]), /anchor "FOLLOW-Menge": /);
+	});
+});
+
+describe("extraction rig: duplicates and the budget", () => {
+	it("counts links that go to a same-title document", () => {
+		const nodes: RigNode[] = [
+			{ id: "n1", name: "A", provenance: [{ chatId: "rs" }, { chatId: "twin" }] },
+			{ id: "n2", name: "B", provenance: [{ chatId: "rs" }, { chatId: "other" }] },
+			{ id: "n3", name: "C", provenance: [{ chatId: "rs" }] },
+		];
+		const m = runMetrics({ nodes, chains: [], runSource: "rs", sections: [], anchors: {}, twinSources: ["twin"], costUsd: null, tokens });
+		assert.equal(m.linked, 2);
+		assert.equal(m.twinLinked, 1);
+	});
+
+	it("estimates high: extractor and twice the chunk for the auditor, 3k output each", () => {
+		// (1000 + 3000 + 2*1000 + 3000) input * $2/M + 6000 output * $10/M = $0.078 per chunk and run; 3 runs x 2 refs.
+		assert.equal(Math.round(estimateUsd([1000], 3, 2, { input: 2e-6, output: 1e-5 }) * 1e6) / 1e6, 0.468);
 	});
 });

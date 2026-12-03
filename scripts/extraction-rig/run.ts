@@ -25,6 +25,10 @@ function arg(name: string): string {
 	return v;
 }
 
+/** A title up to its first colon, dashes and spacing normalized: "Studienbriefe 1-5" = "Studienbriefe 1–5". */
+const titleKey = (title: string): string =>
+	(title.split(":")[0] ?? "").replace(/[\u2010-\u2015]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
+
 interface LogLine {
 	input?: number;
 	output?: number;
@@ -137,9 +141,15 @@ async function main(): Promise<void> {
 			cacheRead: lines.reduce((a, l) => a + (l.cacheRead ?? 0), 0),
 			cacheWrite: lines.reduce((a, l) => a + (l.cacheWrite ?? 0), 0),
 		};
+		// A library can hold the same document twice (two files); links to the
+		// twin say little, so the report counts them apart.
+		const sources = JSON.parse(fs.readFileSync(path.join(tmp, "graph", "sources.json"), "utf8")) as Record<string, { filePath?: string }>;
+		const twinSources = Object.entries(sources)
+			.filter(([id, src]) => id !== runSource && !own.has(id) && src.filePath !== undefined && titleKey(src.filePath) === titleKey(meta.title))
+			.map(([id]) => id);
 		const g = graphNow();
 		const metrics: RunMetrics = {
-			...runMetrics({ nodes: g.nodes, chains: g.chains, runSource, sections: stretch.sections.map((s) => s.id), anchors, costUsd, tokens }),
+			...runMetrics({ nodes: g.nodes, chains: g.chains, runSource, sections: stretch.sections.map((s) => s.id), anchors, twinSources, costUsd, tokens }),
 			...(error !== undefined ? { error } : {}),
 		};
 		fs.mkdirSync(path.dirname(out), { recursive: true });

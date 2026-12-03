@@ -32,6 +32,9 @@ export interface RunMetrics {
 	new: number;
 	/** Concepts another source supports too: the links to other documents. */
 	linked: number;
+	/** Linked concepts supported by a document with the case's own title
+	 *  (a duplicate of it in the library): links that say little. */
+	twinLinked: number;
 	/** linked / concepts; null when the run produced no concepts. */
 	linkRate: number | null;
 	sectionsHit: number;
@@ -79,6 +82,8 @@ export function runMetrics(i: {
 	sections: string[];
 	/** Anchor name -> the ids of every node with that name (duplicates happen). */
 	anchors: Record<string, string[]>;
+	/** Sources of documents with the case document's title. */
+	twinSources?: string[];
 	costUsd: number | null;
 	tokens: RunTokens;
 }): RunMetrics {
@@ -86,12 +91,14 @@ export function runMetrics(i: {
 	const concepts = i.nodes.filter((n) => n.provenance.some(mine));
 	const fresh = concepts.filter((n) => n.provenance.every(mine));
 	const linked = concepts.length - fresh.length;
+	const twins = new Set(i.twinSources ?? []);
 	const hit = new Set(concepts.flatMap((n) => n.provenance.filter(mine).flatMap((p) => (p.section ? [p.section] : []))));
 	const ids = new Set(concepts.map((n) => n.id));
 	return {
 		concepts: concepts.length,
 		new: fresh.length,
 		linked,
+		twinLinked: concepts.filter((n) => n.provenance.some((p) => twins.has(p.chatId))).length,
 		linkRate: concepts.length > 0 ? linked / concepts.length : null,
 		sectionsHit: i.sections.filter((s) => hit.has(s)).length,
 		sectionsTotal: i.sections.length,
@@ -111,7 +118,7 @@ export interface Stat {
 	max: number;
 }
 
-const METRIC_KEYS = ["concepts", "new", "linked", "linkRate", "sectionsHit", "chains", "bundled", "taskNamed", "costUsd"] as const;
+const METRIC_KEYS = ["concepts", "new", "linked", "twinLinked", "linkRate", "sectionsHit", "chains", "bundled", "taskNamed", "costUsd"] as const;
 export type MetricKey = (typeof METRIC_KEYS)[number];
 
 export interface CaseSummary {
@@ -174,6 +181,7 @@ const LABELS: Record<MetricKey, string> = {
 	concepts: "concepts",
 	new: "new",
 	linked: "linked",
+	twinLinked: "linked to a same-title doc",
 	linkRate: "linkRate",
 	sectionsHit: "sections hit",
 	chains: "chains",
