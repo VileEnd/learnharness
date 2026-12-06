@@ -117,16 +117,16 @@ tbody tr[aria-selected=true]{background:color-mix(in srgb,var(--ink) 11%,transpa
 @media (max-width:900px){main{grid-template-columns:1fr;height:auto}#right{min-height:70vh}header{padding:1rem 16px .5rem}main{padding:0 16px 16px}}
 @media (prefers-reduced-motion:reduce){.cell.running{animation:none}}
 </style></head><body>
-<header><h1>PDF to Markdown</h1><span id="models">Mistral OCR for printed text, a vision model for figures and handwriting</span></header>
+<header><h1>PDF to Markdown</h1><span id="models">A vision model reads the pages; Mistral OCR can take the printed text</span></header>
 <main>
 <section id="left" aria-label="Files">
   <label id="drop">Drop PDFs here or choose files<small>Lecture slides, exams, scripts, handwritten notes</small>
     <input type="file" id="pick" accept="application/pdf" multiple hidden></label>
   <fieldset id="strategy" hidden><legend>How to read the pages</legend>
-    <label class="choice"><input type="radio" name="strategy" value="ocr+vision"><b>Best quality</b><span class="price" data-price="ocr+vision"></span>
-      <small>Mistral OCR reads printed text and formulas; DeepSeek draws the diagrams and transcribes handwriting.</small></label>
-    <label class="choice"><input type="radio" name="strategy" value="vision"><b>Cheapest</b><span class="price" data-price="vision"></span>
-      <small>DeepSeek reads every page, including diagrams and handwriting. About 5x cheaper; check printed math.</small></label>
+    <label class="choice"><input type="radio" name="strategy" value="ocr+vision"><b>Cheaper</b><span class="price" data-price="ocr+vision"></span>
+      <small>Mistral OCR reads printed text and formulas; the vision model draws the diagrams and transcribes handwriting. Cheaper on text-heavy PDFs; check diagrams and negation bars.</small></label>
+    <label class="choice"><input type="radio" name="strategy" value="vision"><b>Best quality</b><span class="price" data-price="vision"></span>
+      <small>The vision model reads every page, including diagrams and handwriting.</small></label>
   </fieldset>
   <div class="actions"><button id="run" disabled>Convert</button><span id="total"></span></div>
   <div class="legend" aria-hidden="true"><span><i style="background:var(--rule)"></i>waiting</span><span><i style="background:var(--marker)"></i>in progress</span><span><i style="background:var(--ink)"></i>done</span><span><i style="background:var(--cache)"></i>from cache</span><span><i style="background:var(--red)"></i>failed</span><span>• has figures or handwriting</span></div>

@@ -64,9 +64,9 @@ def test_no_figures_answer_drops_the_section(tmp_path, run):
 
 
 def test_estimate(pdf_bytes):
-    assert estimate(pdf_bytes, CFG)["usd"] == round(4 * 0.0021 + 2 * 0.0006, 4)
+    assert estimate(pdf_bytes, CFG)["usd"] == round(4 * 0.0021 + 2 * 0.0082, 4)
     assert estimate(pdf_bytes, VISION_CFG) == {"pages": 5, "ocr_pages": 0, "vision_pages": 5, "handwritten_pages": 1,
-                                               "figure_pages": 1, "usd": 0.003}
+                                               "figure_pages": 1, "usd": 0.041}
 
 
 def test_vision_strategy_reads_every_page_once_and_can_keep_images(tmp_path, pdf_bytes):
