@@ -75,7 +75,7 @@ def test_job_status_has_the_contract_shape_live_and_from_disk(client, monkeypatc
     job, body = run_job(client, pdf)
     f = body["files"][0]
     assert set(body) == {"id", "status", "strategy", "usd", "files"} and body["status"] == "done"
-    assert body["id"] == job and body["strategy"] == "ocr+vision"
+    assert body["id"] == job and body["strategy"] == "vision"
     assert set(f) == {"name", "sha256", "status", "pages", "done_pages", "failed_pages", "markdown", "title",
                       "summary", "topics", "cost_usd", "error"}
     assert f["name"] == "lecture.pdf" and f["sha256"] == hashlib.sha256(pdf).hexdigest()

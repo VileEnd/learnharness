@@ -25,10 +25,10 @@ The page lets you pick per run; `strategy` in `config.toml` sets the default.
 
 | `strategy` | What is sent | Measured cost |
 |---|---|---|
-| `"vision"` (Cheapest) | every page as an image to the vision model, which transcribes text, LaTeX, tables, diagrams (Mermaid) and handwriting in one call | ~$0.0006 / page |
-| `"ocr+vision"` (Best quality, default) | printed text to Mistral OCR; figure pages also to the vision model for figures and handwriting; handwritten pages only to the vision model | ~$0.003 / page |
+| `"vision"` (Best quality, default) | every page as an image to the vision model, which transcribes text, LaTeX, tables, diagrams (Mermaid) and handwriting in one call | ~$0.008 / page |
+| `"ocr+vision"` (Cheaper) | printed text to Mistral OCR; figure pages also to the vision model for figures and handwriting; handwritten pages only to the vision model | ~$0.002 / text page, ~$0.010 / figure page |
 
-On the test PDFs both strategies produced equally complete text, with LaTeX intact; `"vision"` was 6x cheaper and 4x faster. Switch to `"ocr+vision"` if printed math ever comes out wrong. Thinking is off by default (`vision_reasoning`); `{ effort = "low" }` costs about 4x more and did not read handwriting better in tests.
+In a December 2026 test on 8 course pages (textbook scans, slides with KV maps and tables, an exam with a DFA, a handwritten page), judged blind against the page images, `"vision"` with `qwen/qwen4-max` at reasoning effort `"low"` scored 9.2/10 and Mistral OCR + DeepSeek V4.1 Flash 5.6/10. Printed text and math were close to perfect in every setup; the differences were diagrams (invented transitions), negation bars and handwriting. With thinking off, Qwen4-Max sometimes wrote its reasoning into the page text, so `vision_reasoning` is `{ effort = "low" }`.
 
 Crossed-out content is kept as ~~strikethrough~~; on messy corrections treat that as a hint. Logos and icons (images under 3% of the page) do not count as figures.
 
