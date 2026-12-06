@@ -20,7 +20,7 @@ import {
 	type RunMetrics,
 } from "../scripts/extraction-rig/metrics.ts";
 
-import { relayFetch } from "../scripts/extraction-rig/relay-fetch.ts";
+import { relayFetch, sshTransport } from "../scripts/extraction-rig/relay-fetch.ts";
 import { loadRigEnv, parseCases } from "../scripts/extraction-rig/config.ts";
 import { buildStretch, resolveAnchors } from "../scripts/extraction-rig/stretch.ts";
 import { estimateUsd, runJobs } from "../scripts/extraction-rig/compare.ts";
@@ -187,11 +187,11 @@ describe("extraction rig: a case's stretch and anchors", () => {
 	});
 
 	it("joins picked sections in document order with rebased offsets", () => {
-		const st = buildStretch(markdown, { sections }, ["s3", "s1"]);
+		const st = buildStretch(markdown, { sections }, { name: "sheet", sections: ["s3", "s1"] });
 		assert.deepEqual(st.sections.map((x) => x.id), ["s1", "s3"]);
 		assert.equal(st.text, `${original("s1")}\n\n${original("s3")}`);
 		for (const sec of st.sections) assert.equal(st.text.slice(sec.start, sec.end), original(sec.id));
-		assert.throws(() => buildStretch(markdown, { sections }, ["s9"]), /unknown section s9/);
+		assert.throws(() => buildStretch(markdown, { sections }, { name: "sheet", sections: ["s9"] }), /case "sheet": unknown section s9/);
 	});
 
 	it("resolves an anchor to every node with that name, or stops when there is none", () => {
@@ -219,7 +219,14 @@ describe("extraction rig: duplicates and the budget", () => {
 
 	it("estimates high: extractor and twice the chunk for the auditor, 3k output each", () => {
 		// (1000 + 3000 + 2*1000 + 3000) input * $2/M + 6000 output * $10/M = $0.078 per chunk and run; 3 runs x 2 refs.
-		assert.equal(Math.round(estimateUsd([1000], 3, 2, { input: 2e-6, output: 1e-5 }) * 1e6) / 1e6, 0.468);
+		const price = { input: 2e-6, output: 1e-5 };
+		assert.equal(Math.round(estimateUsd([1000], 3, 2, { extractor: price, auditor: price }) * 1e6) / 1e6, 0.468);
+	});
+
+	it("prices the auditor with its own model", () => {
+		// Extractor (1000 + 3000) * $2/M + 3000 * $10/M = $0.038; auditor (2*1000 + 3000) * $1/M + 3000 * $5/M = $0.02; 3 runs x 2 refs.
+		const prices = { extractor: { input: 2e-6, output: 1e-5 }, auditor: { input: 1e-6, output: 5e-6 } };
+		assert.equal(Math.round(estimateUsd([1000], 3, 2, prices) * 1e6) / 1e6, 0.348);
 	});
 });
 
@@ -282,5 +289,38 @@ describe("extraction rig: what the final review found", () => {
 
 	it("fails the pull when the sending side fails, even after the receiving side finished", async () => {
 		await assert.rejects(pipe(["sh", ["-c", "exec 1>&-; sleep 0.3; exit 1"]], ["cat", []]), /exited 1/);
+	});
+});
+
+describe("extraction rig: dropped connections and bad config", () => {
+	it("refuses a container name in rig.env that is not a plain name", () => {
+		const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rig-env-")), "rig.env");
+		fs.writeFileSync(file, "RIG_SSH=user@host\nRIG_CONTAINER=app-1;reboot\n");
+		assert.throws(() => loadRigEnv(file), /RIG_CONTAINER.*plain/);
+	});
+
+	it("refuses an empty section list, which would make an empty run that looks fine", () => {
+		assert.throws(() => parseCases(JSON.stringify([{ name: "a", doc: "doc_aa", sections: [] }])), /cases.json: case "a": sections is empty/);
+	});
+
+	it("asks ssh to notice a dead connection, and kills ssh when the request is aborted", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rig-ssh-"));
+		const argsFile = path.join(dir, "args");
+		fs.writeFileSync(path.join(dir, "ssh"), `#!/bin/sh\necho "$@" > "${argsFile}"\nexec sleep 30\n`, { mode: 0o755 });
+		const savedPath = process.env.PATH;
+		process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
+		try {
+			const controller = new AbortController();
+			const fetchViaRelay = relayFetch(sshTransport({ ssh: "host", container: "app-1" }));
+			const started = Date.now();
+			const answer = fetchViaRelay("https://api.anthropic.com/v1/messages", { method: "POST", body: "{}", signal: controller.signal });
+			while (!fs.existsSync(argsFile) && Date.now() - started < 5000) await new Promise((r) => setTimeout(r, 20));
+			controller.abort();
+			await assert.rejects(answer);
+			assert.ok(Date.now() - started < 5000, "the aborted request settled at once");
+			assert.match(fs.readFileSync(argsFile, "utf8"), /ServerAliveInterval=\d+ .*ServerAliveCountMax=\d+/);
+		} finally {
+			process.env.PATH = savedPath;
+		}
 	});
 });

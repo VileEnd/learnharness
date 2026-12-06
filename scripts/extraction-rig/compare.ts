@@ -23,12 +23,19 @@ const TOKENS_PER_CHAR = 1 / 1.5; // German and formulas: about 1.7 characters pe
 const ASSUMED_OUTPUT = 3000;
 const ASSUMED_PROMPT = 3000;
 
+export interface Price {
+	input: number;
+	output: number;
+}
+
 /** A deliberately high estimate: per chunk and run, the extractor reads the
  *  chunk plus its instructions, the auditor twice the chunk plus its own,
- *  and each writes 3k tokens. */
-export function estimateUsd(chunkTokens: number[], runs: number, refs: number, price: { input: number; output: number }): number {
+ *  and each writes 3k tokens, each priced with its own model. */
+export function estimateUsd(chunkTokens: number[], runs: number, refs: number, prices: { extractor: Price; auditor: Price }): number {
+	const { extractor: ex, auditor: au } = prices;
 	const perRun = chunkTokens.reduce(
-		(sum, t) => sum + (t + ASSUMED_PROMPT + 2 * t + ASSUMED_PROMPT) * price.input + 2 * ASSUMED_OUTPUT * price.output,
+		(sum, t) =>
+			sum + (t + ASSUMED_PROMPT) * ex.input + ASSUMED_OUTPUT * ex.output + (2 * t + ASSUMED_PROMPT) * au.input + ASSUMED_OUTPUT * au.output,
 		0,
 	);
 	return perRun * runs * refs;
@@ -117,27 +124,31 @@ async function compare(): Promise<void> {
 	if (!fs.existsSync(path.join(SNAPSHOT, "pulled-at"))) throw new Error("rig: no snapshot yet; run `npm run rig -- pull` first");
 	const snapshotAt = fs.readFileSync(path.join(SNAPSHOT, "pulled-at"), "utf8").trim();
 
-	// The estimate, priced like the app prices the extractor's model.
+	// The estimate, priced like the app prices each role's model.
 	const { chunkDocument } = await import(pathToFileURL(path.join(RIG_ROOT, "src/agent/subagents/section-chunks.ts")).href);
 	const { resolveRoleSpec } = await import(pathToFileURL(path.join(RIG_ROOT, "src/core/settings-resolution.ts")).href);
 	const { callCost } = await import(pathToFileURL(path.join(RIG_ROOT, "src/server/pricing.ts")).href);
 	const settings = JSON.parse(fs.readFileSync(path.join(SNAPSHOT, "settings.json"), "utf8")) as { graph?: { extractionChunkTokens?: number } };
-	const spec = resolveRoleSpec("extractor", settings) as { provider: string; id: string } | undefined;
-	if (!spec) throw new Error("rig: the snapshot's settings name no extractor model");
-	const perMillion = (call: Record<string, number>) => (callCost(call, `${spec.provider}:${spec.id}`) as number | null) ?? NaN;
-	const price = {
-		input: perMillion({ inputTokens: 1e6, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }) / 1e6,
-		output: perMillion({ inputTokens: 0, outputTokens: 1e6, cacheReadTokens: 0, cacheWriteTokens: 0 }) / 1e6,
+	const priceOf = (role: "extractor" | "auditor"): Price => {
+		const spec = resolveRoleSpec(role, settings) as { provider: string; id: string } | undefined;
+		if (!spec) throw new Error(`rig: the snapshot's settings name no ${role} model`);
+		const perMillion = (call: Record<string, number>) => (callCost(call, `${spec.provider}:${spec.id}`) as number | null) ?? NaN;
+		const price = {
+			input: perMillion({ inputTokens: 1e6, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }) / 1e6,
+			output: perMillion({ inputTokens: 0, outputTokens: 1e6, cacheReadTokens: 0, cacheWriteTokens: 0 }) / 1e6,
+		};
+		if (!Number.isFinite(price.input) || !Number.isFinite(price.output)) throw new Error(`rig: no price known for ${spec.provider}:${spec.id}`);
+		return price;
 	};
-	if (!Number.isFinite(price.input) || !Number.isFinite(price.output)) throw new Error(`rig: no price known for ${spec.provider}:${spec.id}`);
+	const prices = { extractor: priceOf("extractor"), auditor: priceOf("auditor") };
 	const chunkTokens = cases.flatMap((c) => {
 		const dir = path.join(SNAPSHOT, "documents", c.doc);
 		const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
-		const stretch = buildStretch(fs.readFileSync(path.join(dir, "document.md"), "utf8"), meta, c.sections);
+		const stretch = buildStretch(fs.readFileSync(path.join(dir, "document.md"), "utf8"), meta, c);
 		const chunks = chunkDocument(stretch.text, stretch.sections, settings.graph?.extractionChunkTokens ?? 4096) as { body: string }[];
 		return chunks.map((ch) => Math.ceil(ch.body.length * TOKENS_PER_CHAR));
 	});
-	const estimate = estimateUsd(chunkTokens, runs, 2, price);
+	const estimate = estimateUsd(chunkTokens, runs, 2, prices);
 	console.log(`rig: ${cases.length} cases x ${runs} runs x 2 refs, estimated at most $${estimate.toFixed(2)} (budget $${env.budgetUsd})`);
 	if (estimate > env.budgetUsd) throw new Error(`rig: the estimate $${estimate.toFixed(2)} is over the budget $${env.budgetUsd} (RIG_BUDGET_USD in rig.env)`);
 
