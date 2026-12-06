@@ -13,6 +13,11 @@ export const CASES_FILE = path.join(CONFIG_DIR, "rig", "cases.json");
 export const CACHE = path.join(os.homedir(), ".cache", "learnharness-rig");
 export const SNAPSHOT = path.join(CACHE, "snapshot");
 
+/** Every ssh the rig runs: no prompts, and a dead connection fails within
+ *  about a minute instead of hanging the comparison. A quiet one is fine: the
+ *  keepalives are answered by the server's sshd, not the remote command. */
+export const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+
 export interface RigEnv {
 	ssh: string;
 	container: string;
@@ -28,6 +33,8 @@ export function loadRigEnv(file: string = ENV_FILE): RigEnv {
 		if (m) vars[m[1]!] = m[2]!.replace(/^(["'])(.*)\1$/, "$2");
 	}
 	for (const key of ["RIG_SSH", "RIG_CONTAINER"]) if (!vars[key]) throw new Error(`rig: ${key} is not set in ${file}`);
+	// The container name reaches the server's shell (ssh joins remote arguments into one line).
+	if (!/^[\w.-]+$/.test(vars.RIG_CONTAINER!)) throw new Error(`rig: RIG_CONTAINER in ${file} is not a plain container name`);
 	const budgetUsd = vars.RIG_BUDGET_USD === undefined ? 3 : Number(vars.RIG_BUDGET_USD);
 	if (!Number.isFinite(budgetUsd) || budgetUsd <= 0) throw new Error(`rig: RIG_BUDGET_USD in ${file} is not a positive number`);
 	return { ssh: vars.RIG_SSH!, container: vars.RIG_CONTAINER!, dataDir: vars.RIG_DATA_DIR || "/data/data", budgetUsd };
@@ -59,6 +66,7 @@ export function parseCases(json: string): Case[] {
 		seen.add(name);
 		if (typeof doc !== "string" || !/^doc_[0-9a-f]+$/.test(doc)) throw new Error(`cases.json: case "${name}" needs a doc id (doc_…)`);
 		if (sections !== undefined && !isStrings(sections)) throw new Error(`cases.json: case "${name}": sections must be a list of section ids`);
+		if (sections !== undefined && sections.length === 0) throw new Error(`cases.json: case "${name}": sections is empty; leave it out to take the whole document`);
 		if (anchors !== undefined && !isStrings(anchors)) throw new Error(`cases.json: case "${name}": anchors must be a list of concept names`);
 		return { name, doc, ...(sections ? { sections } : {}), ...(anchors ? { anchors } : {}) };
 	});

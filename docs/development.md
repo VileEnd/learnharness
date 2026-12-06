@@ -201,9 +201,10 @@ npm run rig -- --base origin/main --candidate .        # compare; --runs N (defa
 - **The key stays on the server.** Every model call goes over ssh to the app container (`relay.cjs`), which adds the stored Anthropic key. Only `POST /v1/messages` is forwarded.
 - **Outside the repo,** because the repo is public:
   - `~/.config/learnharness/rig.env`: `RIG_SSH`, `RIG_CONTAINER`, and optionally `RIG_DATA_DIR` and `RIG_BUDGET_USD` (default $3)
-  - `~/.config/learnharness/rig/cases.json`: `[{ "name", "doc", "sections"?, "anchors"? }]`
+  - `~/.config/learnharness/rig/cases.json`: `[{ "name", "doc", "sections"?, "anchors"? }]` (leave `sections` out for the whole document; an empty list is refused)
   - `~/.cache/learnharness-rig/`: the snapshot, worktrees for compared refs, and `runs/<time>/{report.md,results.json}`
-- **Budget.** The rig estimates high before it starts and refuses to start above the budget. Once the actual cost passes the budget, it starts no new runs.
+- **Budget.** The rig estimates high before it starts, pricing the extractor and the auditor each with its own model, and refuses to start above the budget. Once the actual cost passes the budget, it starts no new runs.
+- **A dropped connection** fails the call within about a minute (ssh keepalives), and a call the pipeline times out kills its ssh.
 - **Tests.** Only the rig's pure parts run in `npm test` (`tests/extraction-rig.test.ts`).
 
 ## Lineage

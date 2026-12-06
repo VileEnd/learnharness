@@ -7,7 +7,7 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { SNAPSHOT, loadCases, loadRigEnv } from "./config.ts";
+import { SNAPSHOT, SSH_OPTIONS, loadCases, loadRigEnv } from "./config.ts";
 
 const PLAIN_PATH = /^[\w/.-]+$/;
 
@@ -39,7 +39,7 @@ export async function pull(): Promise<void> {
 	const env = loadRigEnv();
 	const cases = loadCases();
 	if (!PLAIN_PATH.test(env.dataDir)) throw new Error(`rig: RIG_DATA_DIR "${env.dataDir}" is not a plain path`);
-	const ssh = (...remote: string[]) => ["-o", "BatchMode=yes", env.ssh, "docker", "exec", ...remote];
+	const ssh = (...remote: string[]) => [...SSH_OPTIONS, env.ssh, "docker", "exec", ...remote];
 	const tenants = execFileSync("ssh", ssh(env.container, "ls", `${env.dataDir}/users`), { encoding: "utf8" })
 		.split("\n")
 		.filter((t) => t.trim() !== "");

@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 		topics?: string[];
 		sections: Parameters<typeof buildStretch>[1]["sections"];
 	};
-	const stretch = buildStretch(fs.readFileSync(path.join(docDir, "document.md"), "utf8"), meta, c.sections);
+	const stretch = buildStretch(fs.readFileSync(path.join(docDir, "document.md"), "utf8"), meta, c);
 
 	// A fresh copy of the graph, single-user layout: the tenant's files at the root.
 	const tmp = path.join(CACHE, "tmp", randomUUID());

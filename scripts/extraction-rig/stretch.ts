@@ -1,7 +1,7 @@
 /**
  * A case's text as the pipeline gets it: the whole stored document exactly as
  * the document service hands it over (front matter stripped, section offsets
- * shifted), or only the picked sections, joined in document order. Plus the
+ * shifted), or only the case's picked sections, joined in document order. Plus the
  * anchors, resolved by exact name.
  */
 import type { DocumentSection } from "../../src/core/contracts/documents.ts";
@@ -11,9 +11,10 @@ import type { RigNode } from "./metrics.ts";
 export function buildStretch(
 	markdown: string,
 	meta: { sections: DocumentSection[] },
-	pick?: string[],
+	c?: { name: string; sections?: string[] },
 ): { text: string; sections: DocumentSection[] } {
-	if (!pick) {
+	const pick = c?.sections;
+	if (!c || !pick) {
 		// Same as extract() in src/server/documents.ts: the sections index the
 		// full stored markdown, the extractor reads the body.
 		const body = parseFrontMatter(markdown).body;
@@ -21,7 +22,7 @@ export function buildStretch(
 		return { text: body, sections: meta.sections.map((s) => ({ ...s, start: s.start - shift, end: s.end - shift })) };
 	}
 	const byId = new Map(meta.sections.map((s) => [s.id, s]));
-	for (const id of pick) if (!byId.has(id)) throw new Error(`unknown section ${id}`);
+	for (const id of pick) if (!byId.has(id)) throw new Error(`case "${c.name}": unknown section ${id}`);
 	const picked = meta.sections.filter((s) => pick.includes(s.id));
 	let text = "";
 	const sections: DocumentSection[] = [];
