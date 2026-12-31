@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, normalizeContext } from "@earendil-works/pi-ai";
 import type { AgentBuildOptions, TeachingAgent } from "../src/agent/teacher-agent.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { QuestionData } from "../src/core/question-core.ts";
@@ -252,7 +252,7 @@ test("admin route is admin-only", async () => {
 	for (const enabled of [true, false]) {
 		const put = await claudeCodeRoute.PUT(adminRequest(ADMIN, { enabled }));
 		assert.equal(put.status, 200);
-		assert.deepEqual(await put.json(), { enabled });
+		assert.deepEqual(await put.json(), { enabled, concepts: false });
 		const get = await claudeCodeRoute.GET(adminRequest(ADMIN));
 		const body = await get.json();
 		assert.equal(body.enabled, enabled);
@@ -298,4 +298,56 @@ test("the admin's new chats start on Claude Code when chosen, everyone else's an
 	assert.equal(await put({ newChats: { id: "gpt" } }), 400);
 	assert.equal(await put({ newChats: null }), 200);
 	assert.deepEqual(await born(ADMIN), { model: STRONG, thinkingLevel: "low" });
+});
+
+test("concept building runs on Claude Code when the admin chose it, and the slot finishes what it can't", async (t) => {
+	const { resolveEngine } = await import("../src/server/chat-handler.ts");
+	const put = async (body: unknown) => (await claudeCodeRoute.PUT(adminRequest(ADMIN, body))).status;
+	for (const who of [ADMIN, USER]) runAsTenant(who, () => stores.settingsStore.writeSettings({ version: 1, models: { strong: { model: STRONG }, cheap: { model: STRONG } } }));
+	policy.setUserPolicy(USER.id, { slots: { strong: STRONG, cheap: STRONG }, allowedModels: [], monthlyCapUsd: null });
+	const provider = (who: typeof ADMIN, role: "extractor" | "auditor" | "describer" | "researcher", purpose?: string) =>
+		runAsTenant(who, () => resolveEngine(role, purpose ? { purpose } : undefined)?.model.provider);
+	assert.equal(await put({ enabled: true }), 200);
+	assert.equal(provider(ADMIN, "extractor"), "openrouter", "off until chosen");
+
+	assert.equal(await put({ concepts: true }), 200);
+	assert.deepEqual([provider(ADMIN, "extractor"), provider(ADMIN, "auditor"), provider(ADMIN, "describer", "topicist")], ["claude-code", "claude-code", "claude-code"]);
+	assert.deepEqual([provider(ADMIN, "researcher"), provider(ADMIN, "describer", "attribution"), provider(USER, "extractor")], ["openrouter", "openrouter", "openrouter"]);
+
+	// Nothing listens on the runner's address, so the slot has to answer.
+	const originalFetch = globalThis.fetch;
+	t.after(() => { globalThis.fetch = originalFetch; });
+	globalThis.fetch = async () => new Response(
+		`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: STRONG.id, choices: [{ index: 0, delta: { role: "assistant", content: "from the slot" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+		{ headers: { "content-type": "text/event-stream" } },
+	);
+	const message = await runAsTenant(ADMIN, async () => {
+		const engine = resolveEngine("extractor")!;
+		return (await engine.streamFn(engine.model, normalizeContext({ systemPrompt: "s", messages: [{ role: "user", content: "q", timestamp: 1 }] }))).result();
+	});
+	assert.deepEqual([message.provider, message.stopReason, message.content.map((c) => (c.type === "text" ? c.text : c.type)).join("")], ["openrouter", "stop", "from the slot"]);
+
+	assert.equal(await put({ concepts: "yes" }), 400);
+	assert.equal(await put({ enabled: false }), 200);
+	assert.equal(provider(ADMIN, "extractor"), "openrouter");
+});
+
+test("background runs on Claude Code go one at a time and let go of their process", async () => {
+	const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
+	const core = createFauxCore({});
+	core.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+	let held = 0;
+	let most = 0;
+	const engine = {
+		model: { ...core.getModel(), provider: "claude-code" },
+		level: "off",
+		streamFn: (model, context, options) => {
+			most = Math.max(most, ++held);
+			addLiveProcess({ owner: Symbol("test"), sessionId: options?.sessionId, toolCallIds: ["c"], kill: () => { held--; } });
+			return core.streamSimple(model, context, options);
+		},
+	} as PiEngine;
+	const run = () => runSubagent([], { role: "extractor", engine, systemPrompt: "s", prompt: "q", maxTurns: 1 });
+	await Promise.all([run(), run()]);
+	assert.deepEqual([most, held], [1, 0]);
 });

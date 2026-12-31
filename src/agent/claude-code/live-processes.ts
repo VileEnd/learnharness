@@ -42,6 +42,17 @@ export function removeLiveProcess(process: LiveProcess): void {
 	liveProcesses.delete(process);
 }
 
+/** Kills the processes a finished conversation still holds: a run that ends on
+ *  a tool call (a submit) would otherwise keep its runner slot until the idle
+ *  timeout. */
+export function killLiveSession(sessionId: string): void {
+	for (const process of [...liveProcesses.keys()]) {
+		if (process.sessionId !== sessionId) continue;
+		removeLiveProcess(process);
+		process.kill();
+	}
+}
+
 /** Kills every held process, freeing its runner slot: the provider was de-registered. */
 export function killAllLiveProcesses(): void {
 	for (const process of [...liveProcesses.keys()]) {

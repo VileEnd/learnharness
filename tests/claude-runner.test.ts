@@ -211,19 +211,19 @@ test("kills the CLI when the client disconnects", async (t) => {
 	}
 });
 
-test("third concurrent run is busy", async (t) => {
+test("fourth concurrent run is busy", async (t) => {
 	const port = await startRunner(t, "hold");
 	const running = [];
-	for (let i = 0; i < 2; i++) {
+	for (let i = 0; i < 3; i++) {
 		const client = connect(t, port);
 		client.send({ token: TOKEN, op: "run", run: validRun() });
 		await client.until(() => client.frames.some((frame) => frame.started === true));
 		running.push(client);
 	}
-	const third = connect(t, port);
-	third.send({ token: TOKEN, op: "run", run: validRun() });
-	await third.until(() => third.closed());
-	assert.equal(third.frames[0]?.error, "busy");
+	const fourth = connect(t, port);
+	fourth.send({ token: TOKEN, op: "run", run: validRun() });
+	await fourth.until(() => fourth.closed());
+	assert.equal(fourth.frames[0]?.error, "busy");
 });
 
 test("passes a 5 MB stdin line intact", async (t) => {

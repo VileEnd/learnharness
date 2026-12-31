@@ -36,6 +36,7 @@ export interface LlmSlots {
 
 interface LhLlmSemaphoreGlobal {
 	__lhLlmSlots?: LlmSlots;
+	__lhClaudeCodeSlots?: LlmSlots;
 }
 
 /** The process's single permit pool (globalThis — Next dev compiles each
@@ -49,13 +50,26 @@ export function bgLlmSlots(): LlmSlots {
 /** Run `critical` under one permit of the shared pool. `signal` (the
  *  caller's row/abort controller) kills a queued ticket: it marks itself
  *  dead and rejects AbortError — the handoff skips it. */
-export async function withBgLlmSlot<T>(
+export function withBgLlmSlot<T>(signal: AbortSignal | undefined, critical: () => Promise<T>): Promise<T> {
+	return withPermit(bgLlmSlots(), PERMIT_COUNT, signal, critical);
+}
+
+/** Background runs on Claude Code go one at a time: the runner's other places
+ *  belong to the chats. Taken inside a permit of the shared pool, never the
+ *  other way round. */
+export function withClaudeCodeSlot<T>(signal: AbortSignal | undefined, critical: () => Promise<T>): Promise<T> {
+	const g = globalThis as typeof globalThis & LhLlmSemaphoreGlobal;
+	return withPermit((g.__lhClaudeCodeSlots ??= { active: 0, queue: [] }), 1, signal, critical);
+}
+
+async function withPermit<T>(
+	slots: LlmSlots,
+	permits: number,
 	signal: AbortSignal | undefined,
 	critical: () => Promise<T>,
 ): Promise<T> {
-	const slots = bgLlmSlots();
 	let freshTake = true;
-	if (slots.active >= PERMIT_COUNT) {
+	if (slots.active >= permits) {
 		freshTake = false;
 		await new Promise<void>((resolve, reject) => {
 			const ticket: { resolve: () => void; dead: boolean } = { resolve, dead: false };

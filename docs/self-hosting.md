@@ -169,7 +169,9 @@ ssh -t root@<vm-host> docker exec -it learnharness-claude-1 claude
 
 then type `/login` and follow the prompts. The login lives in `deploy/volumes/claude` (on the VM `/var/lib/learnharness/volumes/claude`) and must never be backed up or copied: it is a personal Claude subscription credential. Using a subscription this way may conflict with Anthropic's Consumer Terms, so check them before you enable it.
 
-An admin's new sessions start on Claude Code when they pick one of its models in the home page's model picker; picking any other model goes back to the strong slot. Imports and all other background work stay on the slots either way, and other users never get Claude Code.
+An admin's new sessions start on Claude Code when they pick one of its models in the home page's model picker; picking any other model goes back to the strong slot.
+
+"Build concepts with Claude Code" (same settings section, off by default) also moves the admin's own concept building there: finding, checking, sorting and describing the concepts of an import, and of what their sessions add. It runs on `sonnet`, one run at a time; the runner allows three, so two stay free for chats. Whatever Claude Code can't answer (plan limit, expired login, a refusal) is finished on the model slots and billed there. Page scans, search vectors and all other background work stay where they were, and other users never get Claude Code.
 
 The runner starts every CLI with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and the default output style, so a `CLAUDE.md` or output style left in the login volume by your interactive `/login` session never reaches the tutor's prompt. It also raises the CLI's MCP idle timeout to 30 minutes, so a question the learner answers late is not dropped.
 

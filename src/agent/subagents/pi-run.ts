@@ -2,9 +2,12 @@ import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@eare
 import type { AssistantMessage, StreamFunction, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { isKeyRejectionMessage, ProviderKeyRejectedError } from "../../core/settings.ts";
+import { CLAUDE_CODE_PROVIDER } from "../../core/contracts/claude-code.ts";
+import { killLiveSession } from "../claude-code/live-processes.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { providerEventObserver } from "../provider-events.ts";
 import type { ModelRole } from "../../../config.ts";
+import { withClaudeCodeSlot } from "./bg-llm-semaphore.ts";
 
 /**
  * The shared sub-agent runner (docs/pi-engine-swap.md §6): one helper every
@@ -112,13 +115,20 @@ export function subagentEngine(role: ModelRole, override?: PiEngine): PiEngine {
 export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRunOptions): Promise<SubagentRunResult> {
 	if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 	const engine = subagentEngine(opts.role, opts.engine);
+	// One unsaved conversation per invocation, stable through every turn.
+	const sessionId = randomUUID();
+	const run = () => runWithEngine(tools, opts, engine, sessionId);
+	if (engine.model.provider !== CLAUDE_CODE_PROVIDER) return run();
+	return withClaudeCodeSlot(opts.abortSignal, () => run().finally(() => killLiveSession(sessionId)));
+}
+
+async function runWithEngine(tools: AgentTool<any, any>[], opts: SubagentRunOptions, engine: PiEngine, sessionId: string): Promise<SubagentRunResult> {
 	let turns = 0;
 	// Debug recorder (owner, 2026-10-04): raw provider events per job run.
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, `job:${opts.role}`) : undefined;
 	const agent = new Agent({
 		identity: APP_IDENTITY,
-		// One unsaved conversation per invocation, stable through every turn.
-		sessionId: randomUUID(),
+		sessionId,
 		initialState: {
 			systemPrompt: opts.systemPrompt,
 			model: engine.model,

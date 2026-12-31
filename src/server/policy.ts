@@ -98,6 +98,22 @@ export function setClaudeCodeEnabled(on: boolean): void {
 	stores.adminPolicyStore.writePolicy({ ...cur, claudeCode: { ...cur.claudeCode, enabled: on } });
 }
 
+/** Whether an admin's concept building runs on Claude Code: chosen, and the main toggle is on. */
+export function claudeCodeConcepts(): boolean {
+	try {
+		return claudeCodeEnabled() && stored().claudeCode?.concepts === true;
+	} catch (e) {
+		if (!(e instanceof AdminPolicyCorrupt)) throw e;
+		return false;
+	}
+}
+
+/** Refuses (throws AdminPolicyCorrupt) on a corrupt file. */
+export function setClaudeCodeConcepts(on: boolean): void {
+	const cur = stored();
+	stores.adminPolicyStore.writePolicy({ ...cur, claudeCode: { ...(cur.claudeCode ?? { enabled: false }), concepts: on } });
+}
+
 /** The stored Claude Code choice for new chats, usable or not; undefined on a corrupt file. */
 export function claudeCodeNewChats(): ClaudeCodeNewChats | undefined {
 	try {
