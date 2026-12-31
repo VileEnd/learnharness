@@ -23,6 +23,10 @@ describe("recommendedFor", () => {
 		const r = recommendedFor([m("openrouter", "anthropic/claude-opus-5.6"), m("anthropic", "claude-opus-5-6")]);
 		assert.equal(r[0]!.model.provider, "anthropic");
 	});
+	it("prefers Claude Code while it is switched on", () => {
+		const r = recommendedFor([m("anthropic", "claude-opus-5-6"), m("claude-code", "opus")]);
+		assert.deepEqual(r.map((x) => x.model.provider), ["claude-code"]);
+	});
 	it("names 5.5 only while the catalog has no 5.6", () => {
 		const old = m("anthropic", "claude-sonnet-5-5");
 		assert.equal(recommendedFor([old])[0]!.model.id, "claude-sonnet-5-5");

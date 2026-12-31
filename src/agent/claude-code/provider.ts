@@ -17,11 +17,14 @@ const SHARED_MODEL_FIELDS = {
 	maxTokens: 128_000,
 } satisfies Omit<Model<Api>, "id" | "name">;
 
+/** The ids are CLI aliases: each runs the newest model of its family that the
+ *  pinned CLI knows. The names say which one that is, so they change together
+ *  with the version in deploy/claude/Dockerfile (checked on 2.1.358). */
 export const CLAUDE_CODE_MODELS: readonly Model<Api>[] = [
-	{ ...SHARED_MODEL_FIELDS, id: "opus", name: "Claude Opus" },
-	{ ...SHARED_MODEL_FIELDS, id: "sonnet", name: "Claude Sonnet" },
-	{ ...SHARED_MODEL_FIELDS, id: "haiku", name: "Claude Haiku" },
-	{ ...SHARED_MODEL_FIELDS, id: "fable", name: "Claude Fable" },
+	{ ...SHARED_MODEL_FIELDS, id: "opus", name: "Opus 5.6 · Claude Code" },
+	{ ...SHARED_MODEL_FIELDS, id: "sonnet", name: "Sonnet 5.6 · Claude Code" },
+	{ ...SHARED_MODEL_FIELDS, id: "haiku", name: "Haiku 5.5 · Claude Code" },
+	{ ...SHARED_MODEL_FIELDS, id: "fable", name: "Fable 5.2 · Claude Code" },
 ];
 
 export function createClaudeCodeProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {

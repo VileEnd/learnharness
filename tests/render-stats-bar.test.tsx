@@ -6,6 +6,7 @@ import { sessionCost } from "../src/server/pricing.ts";
 import { catalogLimits } from "../components/model-picker.tsx";
 import type { ModelCatalogEntry, ModelCatalogResponse } from "../src/core/contracts.ts";
 import { prettyModel } from "../components/usage-format.ts";
+import { modelLabel } from "../components/model-picker.tsx";
 import type { ChatSettings, TurnUsage } from "../src/core/contracts.ts";
 
 // The stats bar: folds only (no cost math in the component), the "—"
@@ -92,6 +93,12 @@ describe("stats bar", () => {
 	it("prettyModel strips vendor + date suffix, keeps dashes", () => {
 		assert.equal(prettyModel("z-ai/glm-5.3-flash"), "glm-5.3-flash"); // dashes kept (owner round 5)
 		assert.equal(prettyModel("qwen/qwen3.8-max-0902"), "qwen3.8-max");
+	});
+
+	it("the model's version stays visible, for Claude Code too", () => {
+		assert.equal(prettyModel("claude-sonnet-5-6"), "claude-sonnet-5-6");
+		assert.equal(modelLabel("anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6"), "claude-sonnet-5-6");
+		assert.equal(modelLabel("claude-code", "sonnet", "Sonnet 5.6 · Claude Code"), "Sonnet 5.6 · Claude Code");
 	});
 
 	it("prettyModel keeps a bare id's :variant suffix (only qualified stamps are split)", () => {
