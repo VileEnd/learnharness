@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { okJson } from "@/components/ok-json";
-import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { isSlotPickable, ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
@@ -67,6 +68,12 @@ export function useModelCatalog(): { catalog: ModelCatalogResponse | undefined; 
 export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Map<string, number> {
 	// A null window (Claude Code's CLI aliases) is left out: the meter renders usage-only.
 	return new Map(catalog.models.flatMap((m) => m.contextWindow === null ? [] : [[`${m.provider}:${m.id}`, m.contextWindow] as const]));
+}
+
+/** The model button's text. Claude Code's ids are aliases ("sonnet"), so its
+ *  catalog name, which carries the version, stands in. */
+export function modelLabel(provider: string | undefined, id: string, name: string | undefined): string {
+	return provider === CLAUDE_CODE_PROVIDER && name ? name : prettyModel(id);
 }
 
 /**
@@ -338,7 +345,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				// graph no longer bleeds through these pills.
 				className="flex min-w-0 items-center gap-1.5 rounded-full border bg-card/85 px-2.5 py-1 shadow-lg backdrop-blur transition-colors hover:border-border hover:bg-muted max-sm:max-w-[7rem] pointer-coarse:py-2"
 			>
-				<span className="min-w-0 truncate text-card-foreground">{effectiveId ? prettyModel(effectiveId) : "—"}</span>
+				<span className="min-w-0 truncate text-card-foreground">{effectiveId ? modelLabel(effectiveProvider, effectiveId, entry?.name) : "—"}</span>
 				<span aria-hidden className="text-xs text-muted-foreground">▾</span>
 			</button>
 			</Hint>
@@ -388,7 +395,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
 						recommended
-						models={catalog?.models}
+						// Without a session the pick is the strong slot, which Claude Code can't be.
+						models={chatId ? catalog?.models : catalog?.models.filter(isSlotPickable)}
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						onPick={pickModel}

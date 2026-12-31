@@ -5,6 +5,8 @@
  * is a pick, not a rank). Pure and browser-safe.
  */
 
+import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+
 export interface RecommendedModel {
 	key: string;
 	badge: "Recommended" | "Cheapest";
@@ -19,6 +21,8 @@ export const RECOMMENDED_MODELS: readonly RecommendedModel[] = [
 		badge: "Recommended",
 		line: "best quality",
 		forms: [
+			// The admin's own subscription, in the catalog only while it is switched on.
+			{ provider: CLAUDE_CODE_PROVIDER, id: "opus" },
 			{ provider: "anthropic", id: "claude-opus-5-6" },
 			{ provider: "openrouter", id: "anthropic/claude-opus-5.6" },
 			// Only for a catalog without 5.6 (the bundled one, until it is refreshed).
@@ -31,6 +35,7 @@ export const RECOMMENDED_MODELS: readonly RecommendedModel[] = [
 		badge: "Recommended",
 		line: "strong and faster",
 		forms: [
+			{ provider: CLAUDE_CODE_PROVIDER, id: "sonnet" },
 			{ provider: "anthropic", id: "claude-sonnet-5-6" },
 			{ provider: "openrouter", id: "anthropic/claude-sonnet-5.6" },
 			// Only for a catalog without 5.6 (the bundled one, until it is refreshed).

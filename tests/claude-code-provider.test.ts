@@ -26,7 +26,7 @@ test("lists exactly the opus, sonnet, haiku and fable aliases", () => {
 	);
 	assert.deepEqual(
 		models.map((m) => m.name),
-		["Claude Opus", "Claude Sonnet", "Claude Haiku", "Claude Fable"],
+		["Opus 5.6 · Claude Code", "Sonnet 5.6 · Claude Code", "Haiku 5.5 · Claude Code", "Fable 5.2 · Claude Code"],
 	);
 });
 
