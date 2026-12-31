@@ -126,7 +126,7 @@ function ModuleCard({ module, library, onChange, onRemove }: {
 					{module.documents.map((id, i) => (
 						<li key={id} className="flex items-center gap-1 text-sm">
 							<span className="w-6 shrink-0 text-xs text-muted-foreground tabular-nums">{i + 1}.</span>
-							<span className="min-w-0 flex-1 truncate">{titleOf(id)}</span>
+							<span className="line-clamp-2 min-w-0 flex-1">{titleOf(id)}</span>
 							<button type="button" aria-label={`Move ${titleOf(id)} up`} disabled={i === 0} className={quietButton}
 								onClick={() => onChange((m) => ({ documents: moveItem(m.documents, m.documents.indexOf(id), -1) }))}>
 								<ArrowUpIcon aria-hidden="true" className="size-3.5" />
