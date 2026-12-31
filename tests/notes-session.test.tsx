@@ -10,6 +10,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, before, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { DrawingObject, DrawingScene, LhMessage } from "../src/core";
 
 (globalThis as Record<string, unknown>).React = React;
@@ -129,9 +130,11 @@ async function mountChat(kind: "teach" | "notes", srv: ReturnType<typeof fakeSer
 	const root = createRoot(host);
 	await act(async () => {
 		root.render(
-			<ServerEventsProvider connect={() => ({ close() {}, onOpen: (cb) => void srv.opens.push(cb), onEvent: (name, cb) => void srv.handlers.set(name, cb) })}>
-				<Chat chatId="chat_x" title="t" initialMessages={initialMessages} kind={kind} initialConfigured />
-			</ServerEventsProvider>,
+			<AppRouterContext.Provider value={{} as never}>
+				<ServerEventsProvider connect={() => ({ close() {}, onOpen: (cb) => void srv.opens.push(cb), onEvent: (name, cb) => void srv.handlers.set(name, cb) })}>
+					<Chat chatId="chat_x" title="t" initialMessages={initialMessages} kind={kind} initialConfigured />
+				</ServerEventsProvider>
+			</AppRouterContext.Provider>,
 		);
 	});
 	await settle(20);
