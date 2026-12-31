@@ -159,7 +159,7 @@ services:
     networks: [internal]
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
     restart: unless-stopped
     environment:
       OAUTH2_PROXY_PROVIDER: keycloak-oidc
@@ -202,7 +202,7 @@ services:
     networks: [internal]
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.1
+    image: quay.io/keycloak/keycloak:26.8.4
     restart: unless-stopped
     # The realm (client, group, mappers) is imported on first start only.
     command: ["start", "--import-realm"]
@@ -226,7 +226,7 @@ services:
     networks: [internal, keycloak-link]
 
   keycloak-db:
-    image: postgres:17.11-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: keycloak

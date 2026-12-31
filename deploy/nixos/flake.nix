@@ -1,7 +1,7 @@
 {
   description = "LearnHarness VM — NixOS host for the deploy/ Docker stack (docs/self-hosting.md)";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   # This deployment's hostnames, VPN endpoint, LAN gateway and root key
   # (site.nix). The default is the in-repo example, which is refused below;
   # rebuild.sh and tofu.sh override it with ~/.config/learnharness/site.
