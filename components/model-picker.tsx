@@ -437,7 +437,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 								: chatId
 									? "This session's model"
 									: newOnClaudeCode
-										? "New sessions start here; imports and background work stay on the strong tier"
+										? "New sessions start here; imports and background work keep their own settings"
 										: "Strong tier — the default for new sessions"
 						}
 					/>

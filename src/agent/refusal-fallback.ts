@@ -42,6 +42,25 @@ export function isRetryableRefusal(event: unknown): boolean {
 	return e?.type === "message_delta" && e.delta?.stop_reason === "refusal" && RETRYABLE.has(e.delta.stop_details?.category ?? null);
 }
 
+/** `first`'s events, or `second`'s when `first` fails for any reason but an
+ *  abort. For background runs only: nobody watches the output, so it is held
+ *  back until `first` has finished. */
+export function withStandIn(first: AssistantMessageEventStream, second: () => AssistantMessageEventStream): AssistantMessageEventStream {
+	const out = createAssistantMessageEventStream();
+	void (async () => {
+		try {
+			const held: AssistantMessageEvent[] = [];
+			for await (const event of first) held.push(event);
+			const last = held.at(-1);
+			if (last?.type === "error" && last.reason !== "aborted") for await (const event of second()) out.push(event);
+			else for (const event of held) out.push(event);
+		} finally {
+			out.end();
+		}
+	})();
+	return out;
+}
+
 /** `first`'s events, or `second`'s when `first` was refused before it wrote
  *  anything. Output that was already shown is never replaced: a later refusal
  *  stands. */

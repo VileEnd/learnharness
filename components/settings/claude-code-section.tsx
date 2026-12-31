@@ -22,19 +22,24 @@ export function claudeCodeStatusLine(status: ClaudeCodeStatus | null): string {
 
 export function ClaudeCodeSectionView({
 	enabled,
+	concepts,
 	status,
 	loaded,
 	busy,
 	error,
 	onToggle,
+	onConcepts,
 }: {
 	enabled: boolean;
+	/** The concept building runs on Claude Code too. */
+	concepts: boolean;
 	status: ClaudeCodeStatus | null;
 	/** The first GET has finished (either way); until then the toggle is off. */
 	loaded: boolean;
 	busy: boolean;
 	error: string | null;
 	onToggle: (next: boolean) => void;
+	onConcepts: (next: boolean) => void;
 }) {
 	return (
 		<div data-testid="claude-code-section" className="flex flex-col gap-1 px-1 py-1.5">
@@ -47,6 +52,17 @@ export function ClaudeCodeSectionView({
 				<p data-testid="claude-code-status" className="font-mono text-[11px] text-muted-foreground">
 					{claudeCodeStatusLine(status)}
 				</p>
+			)}
+			{enabled && (
+				<>
+					<div className="mt-1 flex items-center justify-between gap-3">
+						<span className="font-ui text-xs text-foreground">Build concepts with Claude Code</span>
+						<Toggle checked={concepts} disabled={busy || !loaded} onChange={onConcepts} label="Build concepts with Claude Code" />
+					</div>
+					<p data-testid="claude-code-concepts-note" className="text-[11px] text-muted-foreground-70">
+						For imports and what your sessions add, on Sonnet. If Claude Code can&apos;t answer, your model slots finish the job, which costs API money. Page scans and search vectors never run here.
+					</p>
+				</>
 			)}
 			{error && (
 				<p role="alert" data-testid="claude-code-error" className="text-xs text-error">
@@ -62,6 +78,7 @@ export function ClaudeCodeSectionView({
 
 export function ClaudeCodeSection({ isAdmin }: { isAdmin: boolean }) {
 	const [enabled, setEnabled] = useState(false);
+	const [concepts, setConcepts] = useState(false);
 	const [status, setStatus] = useState<ClaudeCodeStatus | null>(null);
 	const [loaded, setLoaded] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -71,8 +88,9 @@ export function ClaudeCodeSection({ isAdmin }: { isAdmin: boolean }) {
 		try {
 			const res = await fetch("/api/admin/claude-code", { cache: "no-store" });
 			if (!res.ok) throw new Error(String(res.status));
-			const body = (await res.json()) as { enabled: boolean; status: ClaudeCodeStatus };
+			const body = (await res.json()) as { enabled: boolean; concepts?: boolean; status: ClaudeCodeStatus };
 			setEnabled(body.enabled === true);
+			setConcepts(body.concepts === true);
 			setStatus(body.status);
 			setError(null);
 		} catch {
@@ -86,22 +104,24 @@ export function ClaudeCodeSection({ isAdmin }: { isAdmin: boolean }) {
 	}, [isAdmin, reload]);
 
 	if (!isAdmin) return null;
-	const toggle = async (next: boolean) => {
+	const save = async (change: { enabled: boolean } | { concepts: boolean }) => {
 		setBusy(true);
 		setError(null);
 		try {
 			const res = await fetch("/api/admin/claude-code", {
 				method: "PUT",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ enabled: next }),
+				body: JSON.stringify(change),
 			});
 			if (!res.ok) throw new Error(String(res.status));
-			setEnabled(((await res.json()) as { enabled: boolean }).enabled === true);
+			const body = (await res.json()) as { enabled: boolean; concepts?: boolean };
+			setEnabled(body.enabled === true);
+			setConcepts(body.concepts === true);
 		} catch {
 			setError("Could not save the Claude Code setting.");
 		} finally {
 			setBusy(false);
 		}
 	};
-	return <ClaudeCodeSectionView enabled={enabled} status={status} loaded={loaded} busy={busy} error={error} onToggle={(n) => void toggle(n)} />;
+	return <ClaudeCodeSectionView enabled={enabled} concepts={concepts} status={status} loaded={loaded} busy={busy} error={error} onToggle={(n) => void save({ enabled: n })} onConcepts={(n) => void save({ concepts: n })} />;
 }

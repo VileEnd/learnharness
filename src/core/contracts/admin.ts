@@ -43,7 +43,12 @@ export interface AdminPolicy {
 	users: Record<string, UserPolicy>;
 	/** Claude Code as an admin-only provider. Absent (or anything but
 	 *  `enabled: true`) = off. Optional, so no version bump: older builds ignore it. */
-	claudeCode?: { enabled: boolean; newChats?: ClaudeCodeNewChats };
+	claudeCode?: {
+		enabled: boolean;
+		newChats?: ClaudeCodeNewChats;
+		/** The admin's own concept building (imports and what sessions add) runs on Claude Code too. Absent = on the slots. */
+		concepts?: boolean;
+	};
 	/** Admin-global prompt-cache retention, applied to conversation turns only
 	 *  (teacher, prober, practice). Absent (or anything unrecognised) = pi-ai's
 	 *  default. Optional, so no version bump. */

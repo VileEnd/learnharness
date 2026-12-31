@@ -10,6 +10,8 @@ import {
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
 import { piEngineForSpec, type EngineOptions, type PiEngine, type ResolvedModelSpec } from "../agent/models.ts";
+import { withStandIn } from "../agent/refusal-fallback.ts";
+import { claudeCodeConceptSpec } from "./claude-code.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import type { EffectiveSlot } from "../core/settings-resolution.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
@@ -195,10 +197,18 @@ setTurnRunner(async (chatId, input) => {
  *  flows through to the per-need refusal gates (runner/extraction), read
  *  FRESH so a settings PUT between dispatch and spawn lands. The role is
  *  the request log's purpose unless the caller names its own (topicist,
- *  attribution ride the describer's role). */
+ *  attribution ride the describer's role). An admin can have the concept
+ *  building run on Claude Code; the slot then finishes what Claude Code can't
+ *  (plan limit, expired login, a refusal). */
 export function resolveEngine(role: ModelRole, opts?: EngineOptions): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, readSettingsView());
-	return spec ? piEngineForSpec(spec, { purpose: role, ...opts, role }) : undefined;
+	if (!spec) return undefined;
+	const engineOpts = { purpose: role, ...opts, role };
+	const slot = piEngineForSpec(spec, engineOpts);
+	const claudeCode = claudeCodeConceptSpec(spec, engineOpts);
+	if (!claudeCode) return slot;
+	const engine = piEngineForSpec(claudeCode, engineOpts);
+	return { ...engine, streamFn: (model, context, options) => withStandIn(engine.streamFn(model, context, options), () => slot.streamFn(slot.model, context, options)) };
 }
 
 /** The compaction engine for a chat whose turns run on `conversation`: the

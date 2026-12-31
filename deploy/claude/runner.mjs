@@ -125,7 +125,7 @@ function tokenMatches(given, expected) {
 	return timingSafeEqual(digest(given), digest(expected));
 }
 
-export function createRunner({ claudeBin, token, appHost, maxConcurrent = 2, killGraceMs = 1000, reprobeMs = REPROBE_MS }) {
+export function createRunner({ claudeBin, token, appHost, maxConcurrent = 3, killGraceMs = 1000, reprobeMs = REPROBE_MS }) {
 	const baseEnv = {
 		PATH: process.env.PATH ?? "",
 		HOME: process.env.HOME ?? "",
