@@ -13,9 +13,12 @@ import type { LearningModule } from "./settings.ts";
 
 /** Concepts per unit, and how many of them may be repeats while new ones remain. */
 const UNIT_SIZE = 4;
-const MAX_REPEATS = 3;
+const MAX_REPEATS = 2;
 /** Offered this often without any evidence, a concept moves to the back. */
 const MAX_OFFERS = 2;
+/** Beside modules with an exam date, one without counts as this far away. */
+const NO_EXAM_DAYS = 365;
+const DAY_MS = 86_400_000;
 
 /** A gap between two messages counts as this much active time at most. */
 const MAX_GAP_MS = 10 * 60_000;
@@ -29,6 +32,8 @@ type UnitNode = Pick<GraphNode, "id" | "name" | "statement"> & {
 type Unit = NonNullable<ReturnType<typeof unitOf>> & { chat: ChatRecord };
 
 export interface UnitChoiceInput {
+	/** The learner's day, "YYYY-MM-DD". */
+	today: string;
 	modules: readonly LearningModule[];
 	documents: readonly UnitDocument[];
 	/** In the order they entered the graph. */
@@ -86,8 +91,12 @@ function pickConcepts(ordered: readonly UnitNode[], states: UnitChoiceInput["sta
 	return { concepts, new: concepts.filter((n) => fresh.includes(n)).map((n) => n.id) };
 }
 
-export function chooseUnit({ modules, documents, nodes, states, chats }: UnitChoiceInput): NextUnit {
-	const active = modules.filter((m) => m.active);
+/** Which module comes next: (concepts new, shaky or due ÷ days until the exam)
+ *  × units since the module's last one. So the nearest exam with the most left
+ *  gets the most units, and waiting still brings every module its turn. Without
+ *  any exam date only the waiting counts, and the modules alternate. */
+export function chooseUnit({ today, modules, documents, nodes, states, chats }: UnitChoiceInput): NextUnit {
+	const active = modules.filter((m) => m.active && (m.examDate === undefined || m.examDate >= today));
 	const units: Unit[] = chats.flatMap((chat) => {
 		const unit = unitOf(chat.messages);
 		return unit ? [{ ...unit, chat }] : [];
@@ -101,8 +110,19 @@ export function chooseUnit({ modules, documents, nodes, states, chats }: UnitCho
 		.sort((a, b) => b.last!.startedAt - a.last!.startedAt)[0];
 	if (open) return { kind: "resume", module: named(open.module), chatId: open.last!.chat.id, concepts: open.last!.concepts };
 
-	for (const c of candidates.sort((a, b) => (a.last?.startedAt ?? 0) - (b.last?.startedAt ?? 0))) {
-		const { concepts, new: fresh } = pickConcepts(topicOrder(c.module, documents, nodes), states, units);
+	const dated = active.some((m) => m.examDate !== undefined);
+	const isOpen = ({ id }: UnitNode) => {
+		const known = states[id];
+		return !known || known.state === "not-yet-checked" || known.state === "shaky" || known.due;
+	};
+	const ranked = candidates.map((c) => {
+		const ordered = topicOrder(c.module, documents, nodes);
+		const days = c.module.examDate === undefined ? NO_EXAM_DAYS : Math.max(1, (Date.parse(c.module.examDate) - Date.parse(today)) / DAY_MS);
+		const waited = 1 + units.filter((u) => u.startedAt > (c.last?.startedAt ?? 0)).length;
+		return { module: c.module, ordered, score: (dated ? ordered.filter(isOpen).length / days : 1) * waited };
+	});
+	for (const c of ranked.sort((a, b) => b.score - a.score)) {
+		const { concepts, new: fresh } = pickConcepts(c.ordered, states, units);
 		if (concepts.length === 0) continue;
 		return { kind: "start", module: named(c.module), concepts: concepts.map(({ id, name, statement }) => ({ id, name, statement })), new: fresh };
 	}

@@ -53,8 +53,10 @@ describe("isHexColor", () => {
 
 describe("sanitizeUserSettings", () => {
 	it("learning: a malformed module drops, its neighbour stays", () => {
-		const logic = { id: "m1", name: "Logic", documents: ["d1"], active: false };
+		const logic = { id: "m1", name: "Logic", documents: ["d1"], active: false, examDate: "2027-02-27" };
 		assert.deepEqual(sanitizeUserSettings({ version: 1, learning: { modules: [{ id: "m0" }, logic] } })?.learning, { modules: [logic] });
+		const { examDate: _dropped, ...undated } = logic;
+		assert.deepEqual(sanitizeUserSettings({ version: 1, learning: { modules: [{ ...logic, examDate: "soon" }] } })?.learning, { modules: [undated] });
 	});
 
 	it("round-trips a fully valid record field-for-field", () => {

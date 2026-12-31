@@ -622,6 +622,15 @@ export interface LearningModule {
 	documents: string[];
 	/** Paused modules never supply a unit. */
 	active: boolean;
+	/** The exam's day, "YYYY-MM-DD". Nearer exams get more units; after that day the module supplies none. */
+	examDate?: string;
+}
+
+/** "YYYY-MM-DD", and a day that exists. */
+export function isCalendarDay(v: unknown): v is string {
+	if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+	const at = Date.parse(v);
+	return !Number.isNaN(at) && new Date(at).toISOString().startsWith(v);
 }
 
 /** What the home page's Continue button picks its units from (core/units.ts). */
@@ -971,12 +980,12 @@ function sanitizeLearning(raw: Record<string, unknown>): LearningSettings {
 	if (!Array.isArray(raw.modules)) return {};
 	const seen = new Set<string>();
 	const modules = raw.modules.flatMap((m: unknown): LearningModule[] => {
-		const { id, name, documents, active } = (m ?? {}) as Record<string, unknown>;
+		const { id, name, documents, active, examDate } = (m ?? {}) as Record<string, unknown>;
 		if (typeof id !== "string" || id === "" || seen.has(id)) return [];
 		if (typeof name !== "string" || name.trim() === "" || !Array.isArray(documents)) return [];
 		seen.add(id);
 		const ids = documents.filter((d): d is string => typeof d === "string" && d !== "");
-		return [{ id, name: name.trim(), documents: [...new Set(ids)], active: active === true }];
+		return [{ id, name: name.trim(), documents: [...new Set(ids)], active: active === true, ...(isCalendarDay(examDate) && { examDate }) }];
 	});
 	return { modules };
 }
