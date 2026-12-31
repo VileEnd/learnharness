@@ -52,6 +52,11 @@ describe("isHexColor", () => {
 });
 
 describe("sanitizeUserSettings", () => {
+	it("learning: a malformed module drops, its neighbour stays", () => {
+		const logic = { id: "m1", name: "Logic", documents: ["d1"], active: false };
+		assert.deepEqual(sanitizeUserSettings({ version: 1, learning: { modules: [{ id: "m0" }, logic] } })?.learning, { modules: [logic] });
+	});
+
 	it("round-trips a fully valid record field-for-field", () => {
 		const record = {
 			version: 1,

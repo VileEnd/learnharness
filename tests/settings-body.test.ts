@@ -17,6 +17,7 @@ import {
 	parseGeneralSettingsBody,
 	parseCompactionSettingsBody,
 	parseGraphSettingsBody,
+	parseLearningSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
 
@@ -267,14 +268,37 @@ describe("compaction in a stored record", () => {
 	});
 });
 
+describe("parseLearningSettingsBody", () => {
+	const logic = { id: "m1", name: "Logic", documents: ["d2", "d1"], active: true };
+
+	it("keeps modules and document order; trims names and drops repeated documents", () => {
+		const r = parseLearningSettingsBody({ modules: [{ ...logic, name: " Logic ", documents: ["d2", "d1", "d2"] }] });
+		assert.ok(r.ok);
+		assert.deepEqual(r.settings, { modules: [logic] });
+	});
+
+	it("refuses a blank name, a repeated id and wrong types", () => {
+		for (const modules of [
+			"x",
+			[{ ...logic, name: " " }],
+			[logic, { ...logic, name: "Algebra" }],
+			[{ ...logic, documents: [1] }],
+			[{ ...logic, active: "yes" }],
+		]) {
+			assert.equal(parseLearningSettingsBody({ modules }).ok, false, JSON.stringify(modules));
+		}
+	});
+});
+
 describe("SETTINGS_SECTIONS (the route's section map)", () => {
-	it("maps exactly the nine record sections", () => {
+	it("maps exactly the ten record sections", () => {
 		// compaction joined (owner round 14): its own section PUT — the
 		// threshold is engine behavior, not an agent-section key. documents
-		// joined with the document search (PR I): the embedding model.
+		// joined with the document search (PR I): the embedding model. learning
+		// holds the modules the Continue button picks its units from.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "documents", "models", "dictation"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "documents", "learning", "models", "dictation"],
 		);
 	});
 });

@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Composer, enterAction } from "../components/composer.tsx";
 
 function render(
-	opts: { busy?: boolean; canSend?: boolean; placeholder?: string; nextProblem?: boolean } = {},
+	opts: { busy?: boolean; canSend?: boolean; placeholder?: string; nextProblem?: boolean; onOneMore?: () => void } = {},
 ) {
 	return renderToStaticMarkup(
 		<Composer
@@ -26,6 +26,7 @@ function render(
 			canSend={opts.canSend ?? true}
 			{...(opts.placeholder ? { placeholder: opts.placeholder } : {})}
 			{...(opts.nextProblem ? { nextProblem: true, onNext: () => {} } : {})}
+			onOneMore={opts.onOneMore}
 		/>,
 	);
 }
@@ -68,6 +69,14 @@ describe("Composer", () => {
 		assert.match(html, /Next problem/, "the label");
 		assert.ok(html.includes("bg-success-strong"), "green — the correct-answer register");
 		assert.ok(!html.includes('aria-label="Send"'), "the square send is gone in the pause");
+	});
+
+	it("the end of a unit: Done for today is the main button, One more beside it; typing returns the send button", () => {
+		const html = render({ canSend: false, nextProblem: true, onOneMore: () => {} });
+		assert.match(html, /<button type="button"[^>]*data-testid="one-more-button"/);
+		assert.match(html, /<button type="submit"[^>]*data-testid="unit-done-button"/, "Enter runs the main button");
+		assert.ok(!html.includes('data-testid="next-problem-button"'));
+		assert.ok(!render({ canSend: true, nextProblem: true, onOneMore: () => {} }).includes("unit-done-button"));
 	});
 
 	it("typing anything returns the regular send button (canSend outranks the morph)", () => {

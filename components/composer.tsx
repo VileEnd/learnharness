@@ -98,6 +98,7 @@ export function Composer({
 	placeholder = "Ask, answer, or steer the lesson…",
 	nextProblem = false,
 	onNext,
+	onOneMore,
 	attachments,
 }: {
 	busy: boolean;
@@ -124,6 +125,10 @@ export function Composer({
 	/** The signal's dispatcher (send({type:"next"})) — the chip and the
 	 *  empty-Enter share it. */
 	onNext?: () => void;
+	/** A unit has run its time (core/units.ts): the pause offers to stop. The
+	 *  main button (and Enter) then reads "Done for today" and runs onNext; this
+	 *  is the "One more" beside it. */
+	onOneMore?: () => void;
 	/** Images and drawings for this message (components/attachments.tsx): the strip above the textarea, the attach
 	 *  and Draw buttons, paste and drop. Absent = a text-only composer (the new-session page's opening prompt). */
 	attachments?: AttachmentDraft;
@@ -159,7 +164,7 @@ export function Composer({
 					note={busy && attachments.items.length > 0 ? "These send with your next message, once the reply ends." : undefined}
 				/>
 			)}
-			<div className="flex min-w-0 items-end gap-1.5">
+			<div className={cn("flex min-w-0 items-end gap-1.5", onOneMore && "max-sm:flex-wrap")}>
 			{attachments && <AttachmentButtons draft={attachments} variant="icon" />}
 			<textarea
 				onPaste={dropHandlers.onPaste}
@@ -207,15 +212,27 @@ export function Composer({
 				 returns the regular send. The green is the app's correct-
 				 answer register (answered-card's success tokens). */}
 				{nextProblem && !busy && !canSend ? (
-					<button
-						type="submit"
-						data-testid="next-problem-button"
-						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success-strong px-4 font-ui text-xs font-medium uppercase tracking-wide text-white transition-colors hover:bg-success"
-					>
-						Next problem
-						<ArrowRightIcon className="size-4" />
-					</button>
+					// With "One more" there are two wide buttons: on a phone they take their own row.
+					<div className={cn("flex shrink-0 justify-end gap-1.5", onOneMore && "max-sm:w-full")}>
+						{onOneMore && (
+							<button
+								type="button"
+								data-testid="one-more-button"
+								onClick={onOneMore}
+								className="flex h-10 items-center justify-center rounded-[10px] bg-secondary px-4 font-ui text-xs font-medium uppercase tracking-wide text-foreground transition-colors hover:bg-accent"
+							>
+								One more
+							</button>
+						)}
+						<button
+							type="submit"
+							data-testid={onOneMore ? "unit-done-button" : "next-problem-button"}
+							className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-success-strong px-4 font-ui text-xs font-medium uppercase tracking-wide text-white transition-colors hover:bg-success"
+						>
+							{onOneMore ? "Done for today" : "Next problem"}
+							{!onOneMore && <ArrowRightIcon className="size-4" />}
+						</button>
+					</div>
 				) : (
 					<button
 						type="submit"

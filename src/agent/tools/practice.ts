@@ -27,7 +27,7 @@ import { grepToolFor } from "./grep.ts";
 import { jobTools, type JobToolContext } from "./jobs.ts";
 import { documentTools, type DocumentToolDeps } from "./documents.ts";
 import { exerciseSpecProblems, INTERACTIVE_FORMATS, type InteractiveFormat } from "../../core/exercise-core.ts";
-import { activeProblemOf } from "../../core/native-messages.ts";
+import { activeProblemOf, unitOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
 import { formatSpecDocs } from "../tools.ts";
@@ -79,13 +79,16 @@ export interface PracticeGate {
 	 *  not only in the prompt. Turn-scoped like problemActive: a new turn builds
 	 *  a new gate, so the next turn's `problem` is unaffected. */
 	concludedThisTurn: boolean;
+	/** The session is a unit (unitOf): every problem must name its target,
+	 *  because untagged practice never reaches the learner model. */
+	unit: boolean;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
  *  only a cleanly-posed problem counts). */
 export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
-	const record = ctx.chatStore.getChat(ctx.chatId);
-	return { problemActive: record ? activeProblemOf(record.messages) !== null : false, concludedThisTurn: false };
+	const messages = ctx.chatStore.getChat(ctx.chatId)?.messages ?? [];
+	return { problemActive: activeProblemOf(messages) !== null, concludedThisTurn: false, unit: unitOf(messages) !== null };
 }
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
@@ -135,6 +138,18 @@ export const problemInputObject = Type.Object({
 
 export type ProblemInput = Static<typeof problemInputObject>;
 
+/** The same call in a unit: `target` is required (the model's schema only; the
+ *  type stays the shared one). */
+const unitProblemInputObject = Type.Object({
+	...problemInputObject.properties,
+	target: Type.Array(Type.String(), {
+		minItems: 1,
+		description:
+			"REQUIRED — the proposition id(s) this problem exercises, from the session context's [id] list. " +
+			"Names are normalized to ids at the seam; an unknown proposition is rejected.",
+	}),
+}) as unknown as typeof problemInputObject;
+
 export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
@@ -153,7 +168,7 @@ export function problemTool(
 				? " Optional interactive form: `format` (bare word: " + formats.join(", ") + ") plus `spec`, both or neither. " +
 					"The `spec` fields by format: " + formatSpecDocs(formats)
 				: ""),
-		parameters: problemInputObject,
+		parameters: gate.unit ? unitProblemInputObject : problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
 			const healed = healEncodedArguments(args, problemInputObject);
@@ -209,7 +224,7 @@ export function problemTool(
 				const unknown = input.target.filter((t) => resolveTargetId(t, list) === null);
 				if (unknown.length > 0) {
 					return invalidInputResult("problem", [
-						`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`,
+						`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context${gate.unit ? "" : "; if the material is not in the map, omit target entirely"}`,
 					]);
 				}
 			}

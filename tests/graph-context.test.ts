@@ -24,7 +24,7 @@ import { after, describe, it } from "node:test";
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-graph-context-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { newGraphContextMessage } = await import("../src/core/native-messages.ts");
+const { newGraphContextMessage, unitOf } = await import("../src/core/native-messages.ts");
 const { toLlmMessages } = await import("../src/core/native-messages.ts");
 import type { LhMessage } from "../src/core/native-messages.ts";
 const { projectView } = await import("../src/core/view.ts");
@@ -62,6 +62,15 @@ describe("newGraphContextMessage", () => {
 		const m = newGraphContextMessage(PICKS, []);
 		assert.ok(!m.content.includes("Reasoning chains"));
 		assert.deepEqual(m.details, { propositions: PICKS, chains: [] });
+	});
+
+	it("a unit marks its new concepts in the text and carries itself in the details", () => {
+		const m = newGraphContextMessage(PICKS, [], { module: "m1", new: ["n_b"] });
+		assert.ok(m.content.includes("- [n_a] Modus ponens:"));
+		assert.ok(m.content.includes("- [n_b] (new) Soundness:"));
+		const messages = [m as unknown as LhMessage];
+		assert.deepEqual(unitOf(messages), { mark: { module: "m1", new: ["n_b"] }, concepts: PICKS, startedAt: m.timestamp });
+		assert.equal(unitOf([newGraphContextMessage(PICKS, []) as unknown as LhMessage]), null, "picks alone are not a unit");
 	});
 
 	it("toLlmMessages flattens it to a user message (the model's face)", () => {
@@ -138,6 +147,19 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 		assert.ok(m.content.includes("- [n_a] Modus ponens: If P implies Q and P holds, Q holds."));
 		// the chain AMONG the picks rides the marker (formatChainLine shape — names)
 		assert.ok(m.content.includes("- Modus ponens → Soundness"));
+	});
+
+	it("a unit rides a practice chat's marker, never a teach chat's; new ids stay within the picks", async () => {
+		const create = async (kind?: "practice") => {
+			const res = await POST(new Request("http://test/api/chats", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "t", kind, graphContext: { propositions: PICKS, unit: { module: "m1", new: ["n_b", "n_other"] } } }),
+			}));
+			return chatStore.getChat(((await res.json()) as { id: string }).id)!;
+		};
+		assert.deepEqual(unitOf((await create("practice")).messages)?.mark, { module: "m1", new: ["n_b"] });
+		assert.equal(unitOf((await create()).messages), null);
 	});
 
 	it("no picks (or malformed) → no marker, an empty record as before", async () => {

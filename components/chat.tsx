@@ -57,6 +57,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
+import { useRouter } from "next/navigation";
 import { ArrowRightIcon, DumbbellIcon, NotebookPenIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
@@ -99,7 +100,7 @@ import {
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 import { topModalRoot } from "@/components/ui/use-modal";
-import { NOTES_BOARD_ID, slotsConfigured, type ModelsSettings } from "@/src/core";
+import { activeTimeMs, NOTES_BOARD_ID, slotsConfigured, UNIT_END_MS, unitOf, type ModelsSettings } from "@/src/core";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { useAppearance } from "@/components/settings/appearance";
 
@@ -1223,6 +1224,15 @@ export function Chat({
 		void send({ type: "next" });
 	}, [nextReady, send]);
 
+	/* THE END OF A UNIT (core/units.ts): past its active time, each pause
+	 * offers to stop. "Done for today" is the main button, so Enter takes it;
+	 * it only goes home, where Continue already names the next unit. */
+	const router = useRouter();
+	const unitEnds = nextReady && unitOf(nativeMessages) !== null && activeTimeMs(nativeMessages) >= UNIT_END_MS;
+	const finishUnit = () => {
+		if (!textRef.current.trim()) router.push("/"); // never away from a typed draft
+	};
+
 	/* ENTER FROM ANYWHERE (owner round 16 refinement, 2026-10-06 —
 	 * keyboard-first): the move-on must not require composer focus. The
 	 * window-level Enter (typing surfaces and buttons excluded — a
@@ -1231,7 +1241,7 @@ export function Chat({
 	 * self-guards on nextReady, so the listener is inert outside the
 	 * pause — the dock-mounted listeners are gone by then (docks unmount
 	 * when nothing is active; the two never overlap). */
-	useEnterSubmits(sendNext);
+	useEnterSubmits(unitEnds ? finishUnit : sendNext);
 
 	const syncFromServer = useCallback(async (stillWanted?: () => boolean) => {
 		const res = await fetch(`/api/chats/${chatId}`);
@@ -2117,11 +2127,14 @@ export function Chat({
 							// IS the hint — empty state, exactly where Enter-on-empty
 							// applies.
 							nextProblem={nextReady}
-							onNext={sendNext}
+							onNext={unitEnds ? finishUnit : sendNext}
+							onOneMore={unitEnds ? sendNext : undefined}
 							attachments={composerAttachments}
 							placeholder={
 								notes
 									? "Ask about your notes…"
+									: unitEnds
+									? "Ask anything, or stop here for today."
 									: nextReady
 									? coarse
 										? "Ask anything, or tap Next problem."

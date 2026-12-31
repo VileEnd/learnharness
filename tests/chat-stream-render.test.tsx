@@ -5,7 +5,8 @@ import React, { act, useContext } from "react";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { parseHTML } from "linkedom";
-import { projectView, type ArtifactPartProps, type JobRecord, type LhMessage } from "../src/core/index.ts";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { newGraphContextMessage, projectView, type ArtifactPartProps, type JobRecord, type LhMessage } from "../src/core/index.ts";
 import { ChatActionsContext } from "../components/chat-actions-context.ts";
 import { JobsContext } from "../components/jobs-context.ts";
 import type { NotifySource } from "../components/server-events.tsx";
@@ -77,8 +78,12 @@ const job = (status: JobRecord["status"]): JobRecord =>
 
 const settle = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
+/** Where the page asked the router to go. */
+const pushed: string[] = [];
+const router = { push: (href: string) => void pushed.push(href) } as never;
+
 /** A Chat over a scripted server: its stream, jobs list, record and events channel are the test's. */
-async function mountChat(initialMessages: LhMessage[], opts: { inFlight?: boolean } = {}) {
+async function mountChat(initialMessages: LhMessage[], opts: { inFlight?: boolean; kind?: "practice" } = {}) {
 	// Render counters: two registered artifact cards counting their own renders per call id.
 	// `counted` reads no context; `counted_ctx` reads the two contexts a card can depend on.
 	const renders = new Map<string, number>();
@@ -118,9 +123,11 @@ async function mountChat(initialMessages: LhMessage[], opts: { inFlight?: boolea
 	const root = createRoot(host);
 	await act(async () => {
 		root.render(
-			<ServerEventsProvider connect={source}>
-				<Chat chatId="chat_x" title="t" initialMessages={initialMessages} initiallyInFlight={opts.inFlight} />
-			</ServerEventsProvider>,
+			<AppRouterContext.Provider value={router}>
+				<ServerEventsProvider connect={source}>
+					<Chat chatId="chat_x" title="t" initialMessages={initialMessages} initiallyInFlight={opts.inFlight} kind={opts.kind} />
+				</ServerEventsProvider>
+			</AppRouterContext.Provider>,
 		);
 	});
 	await settle();
@@ -251,9 +258,11 @@ it("a row whose card throws still shows its inline fallback, in the memoised row
 	try {
 		await act(async () => {
 			root.render(
-				<ServerEventsProvider connect={quiet}>
-					<Chat chatId="chat_x" title="t" initialMessages={[...settledTurn(1), ...settledTurn(2).slice(0, 1)]} />
-				</ServerEventsProvider>,
+				<AppRouterContext.Provider value={router}>
+					<ServerEventsProvider connect={quiet}>
+						<Chat chatId="chat_x" title="t" initialMessages={[...settledTurn(1), ...settledTurn(2).slice(0, 1)]} />
+					</ServerEventsProvider>
+				</AppRouterContext.Provider>,
 			);
 		});
 	} finally {
@@ -263,4 +272,29 @@ it("a row whose card throws still shows its inline fallback, in the memoised row
 	assert.match(host.textContent ?? "", /answer 1/, "the rest of the row still renders");
 	assert.match(host.textContent ?? "", /question 2/, "the next row still renders");
 	await act(async () => root.unmount());
+});
+
+/** A unit in the pause after its problem: pose, conclude, closing words, `gap` minutes apart. */
+const unitPause = (gap: number): LhMessage[] => {
+	const at = (n: number) => n * gap * 60_000;
+	const [, pose, posed] = settledTurn(1, "problem", null);
+	const [, end, ended] = settledTurn(2, "conclude", null);
+	return [
+		{ ...newGraphContextMessage([{ id: "n_a", name: "A", statement: "a" }], [], { module: "m1", new: [] }), timestamp: at(0) } as LhMessage,
+		...[pose!, posed!, end!, ended!, closing()[1]!].map((m, i) => ({ ...m, timestamp: at(i + 1) }) as LhMessage),
+	];
+};
+
+it("a unit offers to stop once it has run 25 active minutes; Done for today goes home", async () => {
+	const early = await mountChat(unitPause(4), { kind: "practice" }); // 20 minutes
+	assert.ok(early.host.querySelector('[data-testid="next-problem-button"]'));
+	assert.equal(early.host.querySelector('[data-testid="unit-done-button"]'), null);
+	await early.unmount();
+
+	const late = await mountChat(unitPause(6), { kind: "practice" }); // 30 minutes
+	assert.ok(late.host.querySelector('[data-testid="one-more-button"]'));
+	const form = late.host.querySelector('[data-testid="composer"]')!;
+	await act(async () => void form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+	assert.deepEqual(pushed, ["/"]);
+	await late.unmount();
 });
