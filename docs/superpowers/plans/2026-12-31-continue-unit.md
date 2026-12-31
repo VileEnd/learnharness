@@ -95,7 +95,7 @@
 - Test: `tests/render-settings.test.tsx`
 
 **Interfaces:**
-- Produces: `ModulesSection({ learning, onSectionChange })` (loads the library itself) and `moduleEdits` as pure helpers: `moveItem<T>(list: readonly T[], from: number, to: number): T[]`; dialog section id `modules`; `write("learning", …)`; `SettingsSection` union gains `"learning"`.
+- Produces: `ModulesSection({ learning, onSectionChange })` (loads the library), `ModulesEditor({ …, library })` (the markup), `moveItem<T>(list: readonly T[], index: number, delta: -1 | 1): T[]`; dialog section id `modules`; `write("learning", …)`; `SettingsSection` union gains `"learning"`.
 
 - [ ] **Step 1: Failing render test:** the nav has `settings-nav-modules`; a module shows its name, its Active switch and its documents in order; a document id missing from the library is still listed and removable; no modules shows the empty text and "Add module".
 - [ ] **Step 2: Run, expect FAIL.**

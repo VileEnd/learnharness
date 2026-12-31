@@ -16,6 +16,7 @@ import { TOGGLE_TOOLS, AgentSection, PromptTextEditor, slotCatalogFor } from "..
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
+import { ModulesEditor, moveItem } from "../components/settings/modules-section.tsx";
 import type { GraphSettings } from "../src/core/index.ts";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
@@ -41,12 +42,12 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(!html.includes("settings-dialog"));
 	});
 
-	it("the dialog frame: role=dialog + the ✕ + the seven-section nav, Providers first and General last", () => {
+	it("the dialog frame: role=dialog + the ✕ + the eight-section nav, Providers first and General last", () => {
 		const html = renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />);
 		assert.ok(html.includes('role="dialog"'));
 		assert.ok(html.includes('aria-modal="true"'));
 		assert.ok(html.includes('aria-label="Close settings"'));
-		for (const id of ["general", "keys", "agent", "appearance", "graph", "keyboard", "usage"]) {
+		for (const id of ["general", "keys", "agent", "modules", "appearance", "graph", "keyboard", "usage"]) {
 			assert.ok(html.includes(`data-testid="settings-nav-${id}"`), id);
 		}
 		// Providers is the first landing section; internal keys deep links survive.
@@ -57,6 +58,32 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(html.includes("Loading settings…"));
 		// Modal-only doctrine: no link back to /settings anywhere in it.
 		assert.ok(!html.includes('href="/settings"'));
+	});
+});
+
+describe("ModulesEditor", () => {
+	const save = async () => {};
+	const library = [{ id: "d1", title: "Lecture 1" }, { id: "d2", title: "Exercise sheet 1" }];
+
+	it("shows a module's name, its switch and its documents in order; one that left the library stays removable", () => {
+		const learning = { modules: [{ id: "m1", name: "Logic", documents: ["d2", "gone", "d1"], active: true }] };
+		const html = renderToStaticMarkup(<ModulesEditor learning={learning} onSectionChange={save} library={library} />);
+		assert.ok(tagOf(html, "module-name-m1").includes('value="Logic"'));
+		assert.ok(tagOf(html, "toggle-logic-active").includes('aria-checked="true"'));
+		const order = ["Exercise sheet 1", "Not in the library anymore", "Lecture 1"].map((t) => html.indexOf(t));
+		assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), order.join());
+		assert.equal((html.match(/aria-label="Remove /g) ?? []).length, 3);
+	});
+
+	it("without modules: the empty line and the way to add one", () => {
+		const html = renderToStaticMarkup(<ModulesEditor learning={undefined} onSectionChange={save} library={library} />);
+		assert.ok(html.includes("No modules yet"));
+		assert.ok(html.includes('data-testid="add-module"'));
+	});
+
+	it("moveItem moves one place and stops at the ends", () => {
+		assert.deepEqual(moveItem(["a", "b", "c"], 2, -1), ["a", "c", "b"]);
+		assert.deepEqual(moveItem(["a", "b"], 0, -1), ["a", "b"]);
 	});
 });
 

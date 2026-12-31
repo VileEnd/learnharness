@@ -40,6 +40,7 @@ import {
 	type CompactionSettings,
 	type DocumentsSettings,
 	type GraphSettings,
+	type LearningSettings,
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
@@ -54,6 +55,7 @@ import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
+import { ModulesSection } from "./modules-section.tsx";
 import { UsageSection } from "./usage-section.tsx";
 import { UsersSection } from "./users-section.tsx";
 
@@ -63,6 +65,7 @@ import { UsersSection } from "./users-section.tsx";
 const SECTIONS = [
 	{ id: "keys", label: "Providers" },
 	{ id: "agent", label: "Agent" },
+	{ id: "modules", label: "Modules" },
 	{ id: "appearance", label: "Appearance" },
 	{ id: "graph", label: "Graph" },
 	{ id: "keyboard", label: "Keyboard", hint: "Stored on this device" },
@@ -251,7 +254,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "documents",
+			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "documents" | "learning",
 			body: object,
 		) => {
 			setError(null);
@@ -426,6 +429,18 @@ export function SettingsDialogBody({
 										onCompactionChange={(next: CompactionSettings) =>
 											void write("compaction", next)
 										}
+									/>
+								</SettingsSection>
+							)}
+							{active === "modules" && (
+								<SettingsSection
+									title="Modules"
+									hint="Continue on the home page works through the active modules, in the order of their documents."
+									testid="section-modules"
+								>
+									<ModulesSection
+										learning={record.learning}
+										onSectionChange={(next: LearningSettings) => write("learning", next)}
 									/>
 								</SettingsSection>
 							)}
