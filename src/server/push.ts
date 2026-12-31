@@ -23,7 +23,7 @@
  */
 
 import type * as https from "node:https";
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { guardedHttpsAgent, hostRefusal, resolvePublicTarget } from "../agent/outbound.ts";
 import type { PushSubscriptionRecord, VapidKeys } from "../core/ports.ts";
 import { stores } from "./stores.ts";
