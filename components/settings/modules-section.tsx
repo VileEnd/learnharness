@@ -1,8 +1,8 @@
 "use client";
 /**
  * Settings → Modules: what the home page's Continue button picks its units from
- * (core/units.ts). A module is a name, library documents in study order, and
- * active or paused. The section is replace-whole, like every settings section.
+ * (core/units.ts). A module is a name, library documents in study order, active
+ * or paused, and the day of its exam. The section is replace-whole, like every settings section.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import { ArrowDownIcon, ArrowUpIcon, XIcon } from "lucide-react";
 import { MenuShell } from "@/components/menu-shell";
 import { okJson } from "@/components/ok-json";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
-import type { DocumentSummary, LearningModule, LearningSettings } from "@/src/core";
+import { dayKey, type DocumentSummary, type LearningModule, type LearningSettings } from "@/src/core";
 import { CommitInput, SettingsMenuTrigger, Toggle } from "./controls.tsx";
 
 type LibraryDocument = Pick<DocumentSummary, "id" | "title">;
@@ -121,6 +121,21 @@ function ModuleCard({ module, library, onChange, onRemove }: {
 				<span className="w-12 text-right text-xs text-muted-foreground">{module.active ? "Active" : "Paused"}</span>
 				<Toggle checked={module.active} label={`${module.name} active`} onChange={(active) => onChange(() => ({ active }))} />
 			</div>
+			<label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+				Exam
+				{/* Uncontrolled: typing a year passes through 0002, 0020 and 0202, which are not saved. */}
+				<input
+					type="date"
+					defaultValue={module.examDate ?? ""}
+					data-testid={`module-exam-${module.id}`}
+					onChange={(e) => {
+						const day = e.target.value;
+						if (day === "" || day >= "2000") onChange(() => ({ examDate: day || undefined }));
+					}}
+					className="rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs text-foreground pointer-coarse:min-h-9"
+				/>
+				{module.examDate !== undefined && module.examDate < dayKey(new Date()) && <span>Over, so Continue leaves this module out.</span>}
+			</label>
 			{module.documents.length > 0 && (
 				<ol className="flex flex-col">
 					{module.documents.map((id, i) => (

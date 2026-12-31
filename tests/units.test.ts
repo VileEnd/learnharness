@@ -31,7 +31,7 @@ const unit = (id: string, module: string, concepts: string[], days: number, mess
 };
 
 const choose = (input: Partial<Parameters<typeof chooseUnit>[0]>) =>
-	chooseUnit({ modules: [module_("a", ["d1"])], documents: [document_("d1")], nodes: [], states: {}, chats: [], ...input });
+	chooseUnit({ today: "2026-10-01", modules: [module_("a", ["d1"])], documents: [document_("d1")], nodes: [], states: {}, chats: [], ...input });
 const ids = (choice: ReturnType<typeof chooseUnit>) => (choice.kind === "none" ? [] : choice.concepts.map((c) => c.id));
 const moduleOf = (choice: ReturnType<typeof chooseUnit>) => (choice.kind === "none" ? null : choice.module.id);
 
@@ -52,10 +52,10 @@ describe("what a unit holds", () => {
 	const graph = nodes("d1", ["n1", "n2", "r1", "r2", "r3", "r4", "r5"]);
 	const states = { r1: known("learning", 2, true), r2: known("learning", 1, true), r3: known("shaky", 3), r4: known("learning", 9, true), r5: known("learning", 9) };
 
-	it("shaky first, then due, oldest first; at most three repeats while new ones remain", () => {
+	it("shaky first, then due, oldest first; at most two repeats while new ones remain", () => {
 		const choice = choose({ nodes: graph, states });
-		assert.deepEqual(ids(choice), ["r3", "r2", "r1", "n1"]);
-		assert.deepEqual(choice.kind === "start" && choice.new, ["n1"]);
+		assert.deepEqual(ids(choice), ["r3", "r2", "n1", "n2"]);
+		assert.deepEqual(choice.kind === "start" && choice.new, ["n1", "n2"]);
 	});
 
 	it("four repeats once nothing is new", () => {
@@ -86,6 +86,29 @@ describe("which module", () => {
 		const one = [unit("c1", "a", ["a1"], 0)];
 		assert.equal(moduleOf(choose({ ...both, chats: one })), "b");
 		assert.equal(moduleOf(choose({ ...both, chats: [...one, unit("c2", "b", ["b1"], 1)] })), "a");
+	});
+
+	it("with exam dates: the nearest exam with the most left comes up most, the others still get a turn, and it ends with the exam", () => {
+		const exam = (id: string, doc: string, examDate?: string): LearningModule => ({ ...module_(id, [doc]), ...(examDate && { examDate }) });
+		const modules = [exam("far", "d1", "2026-12-10"), exam("near", "d2", "2026-10-21"), exam("undated", "d3")];
+		const setup = {
+			modules,
+			documents: [document_("d1"), document_("d2"), document_("d3")],
+			nodes: [...nodes("d1", ["f1", "f2", "f3", "f4"]), ...nodes("d2", ["n1", "n2", "n3", "n4"]), node("u1", "d3")],
+		};
+		const chats: ReturnType<typeof unit>[] = [];
+		const turns = Array.from({ length: 7 }, (_, i) => {
+			const next = moduleOf(choose({ ...setup, chats }))!;
+			chats.push(unit(`c${i}`, next, [], i / 100));
+			return next;
+		});
+		// near scores 4/20 = 0.2 a turn, far 4/70 = 0.057: after three turns of waiting far passes it.
+		assert.deepEqual(turns, ["near", "near", "near", "far", "near", "near", "near"]);
+		assert.equal(moduleOf(choose({ ...setup, chats, today: "2026-10-21" })), "near", "the exam day still counts");
+		assert.equal(moduleOf(choose({ ...setup, chats, today: "2026-10-22" })), "far");
+		// Half of the near exam's concepts are solid now: less is left, so the turn comes sooner.
+		const solid = { ...known("learning", 0), state: "solid" } as ConceptState;
+		assert.equal(moduleOf(choose({ ...setup, chats: chats.slice(0, 2), states: { n1: solid, n2: solid, n3: solid } })), "far");
 	});
 
 	it("skips paused modules and modules with nothing to offer", () => {

@@ -269,7 +269,7 @@ describe("compaction in a stored record", () => {
 });
 
 describe("parseLearningSettingsBody", () => {
-	const logic = { id: "m1", name: "Logic", documents: ["d2", "d1"], active: true };
+	const logic = { id: "m1", name: "Logic", documents: ["d2", "d1"], active: true, examDate: "2027-02-27" };
 
 	it("keeps modules and document order; trims names and drops repeated documents", () => {
 		const r = parseLearningSettingsBody({ modules: [{ ...logic, name: " Logic ", documents: ["d2", "d1", "d2"] }] });
@@ -284,6 +284,8 @@ describe("parseLearningSettingsBody", () => {
 			[logic, { ...logic, name: "Algebra" }],
 			[{ ...logic, documents: [1] }],
 			[{ ...logic, active: "yes" }],
+			[{ ...logic, examDate: "2027-02-30" }],
+			[{ ...logic, examDate: "27.02.2027" }],
 		]) {
 			assert.equal(parseLearningSettingsBody({ modules }).ok, false, JSON.stringify(modules));
 		}

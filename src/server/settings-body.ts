@@ -29,7 +29,7 @@ import type {
 	ModelsSettings,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { TURN_SPEND_CAP_MAX_USD, TURN_SPEND_CAP_MIN_USD, QUIZ_MECHANICS, BACKGROUND_MODEL_ROLES, COMPACTION_THRESHOLD_FLOOR, DISCLOSURE_KINDS, EMBEDDING_MODEL_PATTERN, EXTRACTION_CHUNK_TOKENS_FLOOR, EXTRACTION_DIGEST_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { TURN_SPEND_CAP_MAX_USD, TURN_SPEND_CAP_MIN_USD, QUIZ_MECHANICS, BACKGROUND_MODEL_ROLES, COMPACTION_THRESHOLD_FLOOR, DISCLOSURE_KINDS, EMBEDDING_MODEL_PATTERN, EXTRACTION_CHUNK_TOKENS_FLOOR, EXTRACTION_DIGEST_TOKENS_FLOOR, isCalendarDay, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { INTERACTIVE_FORMATS } from "../core/exercise-core.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
@@ -536,7 +536,9 @@ export function parseLearningSettingsBody(body: unknown): SettingsBodyResult<Lea
 			return { ok: false, error: `modules[${i}].documents must be a list of document ids` };
 		}
 		if (typeof m.active !== "boolean") return { ok: false, error: `modules[${i}].active must be a boolean` };
-		modules.push({ id: m.id, name: m.name.trim(), documents: [...new Set(m.documents)], active: m.active });
+		const { examDate } = m;
+		if (examDate !== undefined && !isCalendarDay(examDate)) return { ok: false, error: `modules[${i}].examDate must be a day like 2027-02-27` };
+		modules.push({ id: m.id, name: m.name.trim(), documents: [...new Set(m.documents)], active: m.active, ...(examDate !== undefined && { examDate }) });
 	}
 	return { ok: true, settings: { modules } };
 }

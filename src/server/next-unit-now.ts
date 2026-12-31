@@ -1,6 +1,7 @@
 import { getGraph } from "../core/graph.ts";
 import type { NextUnit } from "../core/contracts.ts";
 import { chooseUnit } from "../core/units.ts";
+import { dayKey } from "../core/usage.ts";
 import { buildLearnerSnapshot } from "./learner-snapshot.ts";
 import { readSettingsView } from "./model-gate.ts";
 import { stores } from "./stores.ts";
@@ -13,6 +14,7 @@ export function nextUnitNow(now: Date = new Date()): NextUnit {
 	if (!modules.some((m) => m.active)) return { kind: "none", activeModules: false };
 	const graph = getGraph(stores.graphStore);
 	return chooseUnit({
+		today: dayKey(now),
 		modules,
 		documents: stores.documentStore.listMetas(),
 		nodes: graph.nodes,

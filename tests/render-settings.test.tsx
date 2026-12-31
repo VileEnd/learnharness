@@ -75,6 +75,13 @@ describe("ModulesEditor", () => {
 		assert.equal((html.match(/aria-label="Remove /g) ?? []).length, 3);
 	});
 
+	it("shows the exam day, and says so once it is over", () => {
+		const at = (examDate: string) => renderToStaticMarkup(<ModulesEditor learning={{ modules: [{ id: "m1", name: "Logic", documents: [], active: true, examDate }] }} onSectionChange={save} library={library} />);
+		assert.ok(tagOf(at("2999-02-27"), "module-exam-m1").includes('value="2999-02-27"'));
+		assert.ok(!at("2999-02-27").includes("Over, so"));
+		assert.ok(at("2020-02-27").includes("Over, so"));
+	});
+
 	it("without modules: the empty line and the way to add one", () => {
 		const html = renderToStaticMarkup(<ModulesEditor learning={undefined} onSectionChange={save} library={library} />);
 		assert.ok(html.includes("No modules yet"));
