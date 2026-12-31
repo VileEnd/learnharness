@@ -24,6 +24,8 @@ import type {
 	DictationSettings,
 	GeneralSettings,
 	GraphSettings,
+	LearningModule,
+	LearningSettings,
 	ModelsSettings,
 	RoleModelOverride,
 } from "../core/settings.ts";
@@ -515,6 +517,30 @@ export function parseDocumentsSettingsBody(body: unknown): SettingsBodyResult<Do
 	return { ok: true, settings };
 }
 
+/** learning: { modules?: LearningModule[] } - the modules the Continue button
+ *  picks its units from. Repeated documents fold into their first place. */
+export function parseLearningSettingsBody(body: unknown): SettingsBodyResult<LearningSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.modules === undefined) return { ok: true, settings: {} };
+	if (!Array.isArray(raw.modules)) return { ok: false, error: "modules must be a list" };
+	const modules: LearningModule[] = [];
+	for (const [i, value] of raw.modules.entries()) {
+		const m = asRecord(value);
+		if (!m) return { ok: false, error: `modules[${i}] must be an object` };
+		if (typeof m.id !== "string" || m.id === "" || modules.some((x) => x.id === m.id)) {
+			return { ok: false, error: `modules[${i}].id must be a unique, non-empty string` };
+		}
+		if (typeof m.name !== "string" || m.name.trim() === "") return { ok: false, error: "A module needs a name" };
+		if (!Array.isArray(m.documents) || !m.documents.every((d): d is string => typeof d === "string" && d !== "")) {
+			return { ok: false, error: `modules[${i}].documents must be a list of document ids` };
+		}
+		if (typeof m.active !== "boolean") return { ok: false, error: `modules[${i}].active must be a boolean` };
+		modules.push({ id: m.id, name: m.name.trim(), documents: [...new Set(m.documents)], active: m.active });
+	}
+	return { ok: true, settings: { modules } };
+}
+
 /** dictation: { language?: one of Nova-3's supported language codes }
  *  ({} clears it: no `language` param). Not a model, so no policy gate. */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
@@ -535,6 +561,7 @@ export const SETTINGS_SECTIONS = {
 	graph: parseGraphSettingsBody,
 	compaction: parseCompactionSettingsBody,
 	documents: parseDocumentsSettingsBody,
+	learning: parseLearningSettingsBody,
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 } as const;

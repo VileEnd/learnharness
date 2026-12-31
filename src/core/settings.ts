@@ -614,6 +614,21 @@ export interface DocumentsSettings {
  *  retain and train on the learner's documents, so they are not the default. */
 export const DEFAULT_EMBEDDING_MODEL = "google/gemini-embedding-2";
 
+/** A module the learner studies: its documents define what gets practised. */
+export interface LearningModule {
+	id: string;
+	name: string;
+	/** Library document ids, in study order (the id survives a Replace). */
+	documents: string[];
+	/** Paused modules never supply a unit. */
+	active: boolean;
+}
+
+/** What the home page's Continue button picks its units from (core/units.ts). */
+export interface LearningSettings {
+	modules?: LearningModule[];
+}
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -627,6 +642,7 @@ export interface UserSettings {
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
 	documents?: DocumentsSettings;
+	learning?: LearningSettings;
 	[key: string]: unknown;
 }
 
@@ -951,6 +967,20 @@ function sanitizeDocuments(raw: Record<string, unknown>): DocumentsSettings {
 	return out;
 }
 
+function sanitizeLearning(raw: Record<string, unknown>): LearningSettings {
+	if (!Array.isArray(raw.modules)) return {};
+	const seen = new Set<string>();
+	const modules = raw.modules.flatMap((m: unknown): LearningModule[] => {
+		const { id, name, documents, active } = (m ?? {}) as Record<string, unknown>;
+		if (typeof id !== "string" || id === "" || seen.has(id)) return [];
+		if (typeof name !== "string" || name.trim() === "" || !Array.isArray(documents)) return [];
+		seen.add(id);
+		const ids = documents.filter((d): d is string => typeof d === "string" && d !== "");
+		return [{ id, name: name.trim(), documents: [...new Set(ids)], active: active === true }];
+	});
+	return { modules };
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -991,6 +1021,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.documents !== null && typeof r.documents === "object" && !Array.isArray(r.documents)) {
 		out.documents = sanitizeDocuments(r.documents as Record<string, unknown>);
+	}
+	if (r.learning !== null && typeof r.learning === "object" && !Array.isArray(r.learning)) {
+		out.learning = sanitizeLearning(r.learning as Record<string, unknown>);
 	}
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
