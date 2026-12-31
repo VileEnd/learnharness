@@ -469,6 +469,17 @@ Practice turns the graph into problem sets the learner reasons through out loud.
 
 ---
 
+## 7a. Units — one click to the next practice (2026-12-31)
+
+The home page's **Continue** button starts a short practice session that the app chose, so the learner neither decides what to learn nor types anything. Design: `docs/superpowers/specs/2026-12-31-continue-unit-design.md`.
+
+- **Modules** are the settings section `learning` (`LearningModule`: id, name, library document ids in study order, active or paused), edited under Settings → Modules. Document ids survive a Replace; the graph source is looked up at read time.
+- **The choice** is `chooseUnit` (`src/core/units.ts`, pure), served by `GET /api/learner/next-unit` (`src/server/next-unit-now.ts`). An open problem in a module's latest unit reopens that session. Otherwise the active module whose last unit is longest ago supplies four concepts: shaky, then due (each oldest first), at most three of them while new ones remain, then the next new ones by document, section and graph order. A concept that two units offered without any evidence since goes to the back of its queue. Nothing is stored: past units are the practice records whose marker names a module.
+- **A unit is a practice session** whose graph-context marker carries `details.unit = { module, new }` (`unitOf`); the marker text tags new concepts `(new)`, which `practice/00-base.md` answers with a worked example first. In a unit the `problem` schema requires `target`, because untagged practice never reaches the learner model.
+- **The end.** `activeTimeMs` adds the gaps between messages, ten minutes at most each. From 25 minutes on, every pause between problems offers "Done for today" (main button, back to the home page) beside "One more". The client derives this from the record; the agent has no part in it.
+
+---
+
 ## 7b. Notes — a learner-led canvas session (2026-12-03)
 
 Notes is a third chat kind (`ChatRecord.kind === "notes"`, `isNotesKind` in `src/core/notes-canvas.ts`) next to teach and practice. Its records are stamped schema `version: 2` (teach and practice stay 1; `chatVersionFor` at the write choke point, reads accept ≤ 2), so a build from before notes refuses them after a rollback instead of running the prober and extraction on them. The main pane is one persistent canvas, the board, with the chat beside it; spec: `docs/superpowers/specs/2026-12-02-notes-canvas-design.md`.
@@ -650,6 +661,7 @@ Every place the architecture is designed to be cut — the "one file" a future c
 | Extraction trigger | `src/server/turn-service.ts` (`triggerExtraction`) | when the Library runs |
 | Document import / duplicate policy | `src/server/documents.ts` (`createDocumentService`, injectable store · extraction · describe · OCR client) + `src/core/documents.ts` (identity, MinHash, `classify`) | what counts as the same document, what happens to a repeat, how PDFs are scanned |
 | Document search / teacher document tools | `src/core/doc-search.ts` (scoring, chunking, slicing) + `src/server/doc-index.ts` (index, embedder seam, backfill) + `src/agent/tools/documents.ts` | how the learner's documents are retrieved and read, one gate (`agent.documentTools`) |
+| Next practice unit | `src/core/units.ts` (`chooseUnit`, `activeTimeMs`) + `learning` settings section + `unitOf` (`native-messages.ts`) | what Continue starts, and when a unit offers to stop |
 | Graph access for teacher | `src/agent/tools/graph.ts` (`list_sessions` / `list_propositions`) | what the teacher can probe, one gate |
 | Steer delivery (wake) | `src/server/jobs.ts` + injected `deliver` | how background results re-enter lessons |
 | Push events | `src/core/events.ts` (bus) + `src/server/events-stream.ts` (SSE seam) + `components/server-events.tsx` (the window's EventSource) | change notification, end to end |
