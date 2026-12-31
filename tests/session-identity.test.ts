@@ -55,7 +55,7 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 				assert.equal(requests.length, 2);
 				for (const options of requests) {
 					assert.equal(options.sessionId, chatId);
-					assert.deepEqual(options.identity, APP_IDENTITY);
+					assert.deepEqual(options.identity, { ...APP_IDENTITY, client: "pi-agent-core" });
 					assert.ok(options.signal instanceof AbortSignal);
 					assert.equal(options.apiKey, undefined);
 				}
@@ -77,7 +77,7 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 			assert.notEqual(id, "chat_shared_debug_only");
 			assert.ok(!ids.has(id));
 			ids.add(id);
-			for (const options of requests) { assert.equal(options.sessionId, id); assert.deepEqual(options.identity, APP_IDENTITY); }
+			for (const options of requests) { assert.equal(options.sessionId, id); assert.deepEqual(options.identity, { ...APP_IDENTITY, client: "pi-agent-core" }); }
 			assert.ok(result.newMessages.some((m) => m.role === "toolResult" && typeof m.durationMs === "number"), "new native tool duration fields are preserved");
 			assert.ok(result.newMessages.some((m) => m.role === "assistant" && typeof m.durationMs === "number"), "new native assistant duration fields are preserved");
 		}
