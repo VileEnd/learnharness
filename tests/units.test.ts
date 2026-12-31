@@ -67,6 +67,10 @@ describe("what a unit holds", () => {
 		const once = [unit("c1", "a", ["n1"], 0)];
 		assert.deepEqual(ids(choose({ nodes: five, chats: once })), ["n1", "n2", "n3", "n4"]);
 		assert.deepEqual(ids(choose({ nodes: five, chats: [...once, unit("c2", "a", ["n1"], 1)] })), ["n2", "n3", "n4", "n5"]);
+		// A repeat too: offered twice since its last evidence, it no longer holds a place before new ones.
+		const twice = [unit("c1", "a", ["n5"], 1), unit("c2", "a", ["n5"], 2)];
+		assert.deepEqual(ids(choose({ nodes: five, states: { n5: known("shaky", 0) }, chats: twice })), ["n1", "n2", "n3", "n4"]);
+		assert.deepEqual(ids(choose({ nodes: five, states: { n5: known("shaky", 1.5) }, chats: twice })), ["n5", "n1", "n2", "n3"]);
 	});
 });
 

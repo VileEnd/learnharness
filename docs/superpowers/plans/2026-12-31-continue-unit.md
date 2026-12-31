@@ -31,7 +31,7 @@
 ## Readings of the spec
 
 - *Oldest first* applies to shaky concepts too (by their latest evidence), so more than three shaky concepts rotate.
-- *Without any evidence* means since the offers: two units offered the concept and nothing was recorded after the first of them began. "The back" is the back of its own queue (repeats or new).
+- *Without any evidence* means since the offers: two units offered the concept and nothing was recorded after the first of them began. "The back" is behind every other candidate, repeats and new.
 - Concepts without a section follow the ones with a section in the same document.
 - A concept found in several documents of a module sits at its first place.
 - The end offer is derived, so it returns at each later pause after "One more".

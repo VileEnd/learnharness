@@ -61,24 +61,29 @@ function bySpot(a: readonly [number, number], b: readonly [number, number]): num
 	return a[1] === b[1] ? 0 : a[1] - b[1]; // two missing sections are Infinity each
 }
 
-/** Shaky, then due (each oldest first), then new in study order. */
+/** Shaky, then due (each oldest first), then new in study order; what earlier
+ *  units offered in vain comes after all of them. */
 function pickConcepts(ordered: readonly UnitNode[], states: UnitChoiceInput["states"], units: readonly Unit[]): { concepts: UnitNode[]; new: string[] } {
 	const lastEvidence = (id: string) => states[id]?.last[0]?.at ?? "";
-	const stuck = (id: string) => {
+	const isStuck = ({ id }: UnitNode) => {
 		const since = Date.parse(lastEvidence(id)) || 0;
 		return units.filter((u) => u.startedAt > since && u.concepts.some((c) => c.id === id)).length >= MAX_OFFERS;
 	};
-	const stuckLast = (list: readonly UnitNode[]) => [...list.filter((n) => !stuck(n.id)), ...list.filter((n) => stuck(n.id))];
 	const oldestFirst = (list: readonly UnitNode[], at: (id: string) => string) => [...list].sort((a, b) => at(a.id).localeCompare(at(b.id)));
 
 	const shaky = ordered.filter((n) => states[n.id]?.state === "shaky");
 	const due = ordered.filter((n) => states[n.id]?.due);
-	const repeats = stuckLast([...oldestFirst(shaky, lastEvidence), ...oldestFirst(due, (id) => states[id]?.nextReviewAt ?? "")]);
-	const fresh = stuckLast(ordered.filter((n) => (states[n.id]?.state ?? "not-yet-checked") === "not-yet-checked"));
+	const repeats = [...oldestFirst(shaky, lastEvidence), ...oldestFirst(due, (id) => states[id]?.nextReviewAt ?? "")];
+	const fresh = ordered.filter((n) => (states[n.id]?.state ?? "not-yet-checked") === "not-yet-checked");
 
-	const taken = repeats.slice(0, fresh.length > 0 ? MAX_REPEATS : UNIT_SIZE);
-	const added = fresh.slice(0, UNIT_SIZE - taken.length);
-	return { concepts: [...taken, ...added], new: added.map((n) => n.id) };
+	const notStuck = (n: UnitNode) => !isStuck(n);
+	const concepts = [
+		...repeats.filter(notStuck).slice(0, fresh.length > 0 ? MAX_REPEATS : UNIT_SIZE),
+		...fresh.filter(notStuck),
+		...fresh.filter(isStuck),
+		...repeats.filter(isStuck),
+	].slice(0, UNIT_SIZE);
+	return { concepts, new: concepts.filter((n) => fresh.includes(n)).map((n) => n.id) };
 }
 
 export function chooseUnit({ modules, documents, nodes, states, chats }: UnitChoiceInput): NextUnit {
