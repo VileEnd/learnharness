@@ -15,19 +15,24 @@ const m = (provider: string, id: string) => ({
 
 describe("recommendedFor", () => {
 	it("falls back to the openrouter form", () => {
-		const r = recommendedFor([m("openrouter", "anthropic/claude-opus-5.5")]);
+		const r = recommendedFor([m("openrouter", "anthropic/claude-opus-5.6")]);
 		assert.equal(r.length, 1);
 		assert.equal(r[0]!.model.provider, "openrouter");
 	});
 	it("prefers the anthropic form", () => {
-		const r = recommendedFor([m("openrouter", "anthropic/claude-opus-5.5"), m("anthropic", "claude-opus-5-5")]);
+		const r = recommendedFor([m("openrouter", "anthropic/claude-opus-5.6"), m("anthropic", "claude-opus-5-6")]);
 		assert.equal(r[0]!.model.provider, "anthropic");
+	});
+	it("names 5.5 only while the catalog has no 5.6", () => {
+		const old = m("anthropic", "claude-sonnet-5-5");
+		assert.equal(recommendedFor([old])[0]!.model.id, "claude-sonnet-5-5");
+		assert.equal(recommendedFor([old, m("openrouter", "anthropic/claude-sonnet-5.6")])[0]!.model.id, "anthropic/claude-sonnet-5.6");
 	});
 	it("skips missing entries, keeping table order", () => {
 		const r = recommendedFor([
 			m("openrouter", "deepseek/deepseek-v4.1-flash"),
-			m("anthropic", "claude-sonnet-5-5"),
-			m("anthropic", "claude-opus-5-5"),
+			m("anthropic", "claude-sonnet-5-6"),
+			m("anthropic", "claude-opus-5-6"),
 		]);
 		assert.deepEqual(r.map((x) => x.entry.key), ["opus", "sonnet", "deepseek-flash"]);
 	});
