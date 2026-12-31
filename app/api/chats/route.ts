@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick, type UnitMark } from "@/src/core";
-import { assertWithinCap, compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt, withTenant } from "@/src/server";
+import { assertWithinCap, claudeCodeNewChatDefault, compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt, withTenant } from "@/src/server";
 import { isPolicyRefusal, type ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -40,8 +40,9 @@ export const POST = withTenant(async (req: Request) => {
 	// this session again: in-session picks write the session's own record
 	// (PUT /api/chats/:id/settings). No strong slot configured (fresh BYOK
 	// boot) → no stamp; the turn gate's 503 models_not_configured envelope
-	// refuses honestly until the setup flow fills the slot.
-	const strong = readSettingsRecord()?.models?.strong;
+	// refuses honestly until the setup flow fills the slot. An admin can
+	// let their new sessions start on Claude Code instead.
+	const strong = claudeCodeNewChatDefault() ?? readSettingsRecord()?.models?.strong;
 	const canvas = body.canvas === true ? true : undefined;
 	if (strong?.model || canvas) {
 		stores.chatStore.saveSettings(chat.id, {

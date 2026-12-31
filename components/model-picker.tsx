@@ -6,7 +6,7 @@ import { CLAUDE_CODE_PROVIDER } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { okJson } from "@/components/ok-json";
-import { isSlotPickable, ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
@@ -89,7 +89,9 @@ export function modelLabel(provider: string | undefined, id: string, name: strin
  * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
  * writes PUT /api/settings/models via composeSlotModel — the same seam
  * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
+ * changing the new-session default. Only an admin's Claude Code pick lands
+ * elsewhere (PUT /api/admin/claude-code), because a slot also runs the
+ * background work, which Claude Code can't. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
@@ -139,12 +141,14 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// EXACTLY what resolveConversationSpec runs. Draft mode is the strong
 	// slot itself.
 	const strong = models?.strong;
+	// An admin's new sessions can start on Claude Code, which no slot can hold.
+	const newOnClaudeCode = !chatId && catalog?.defaults?.model.provider === CLAUDE_CODE_PROVIDER ? catalog.defaults : undefined;
 	const override: ChatSettings | undefined = chatId
 		? {
 				model: session?.model ?? strong?.model,
 				thinkingLevel: session?.thinkingLevel ?? strong?.thinkingLevel,
 			}
-		: strong;
+		: (newOnClaudeCode ?? strong);
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
 	useEffect(() => {
@@ -256,6 +260,29 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		[chatId],
 	);
 
+	// Draft mode's Claude Code pick (null = back to the strong slot). True when saved.
+	const saveNewChats = useCallback(async (newChats: { id: string; thinkingLevel?: ThinkingLevel } | null): Promise<boolean> => {
+		setError(null);
+		try {
+			const res = await fetch("/api/admin/claude-code", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ newChats }),
+			});
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string };
+				setError(body.error ?? `settings rejected (${res.status})`);
+				return false;
+			}
+			setOpen(null);
+			notifySettingsSaved("models"); // the catalog carries the new default
+			return true;
+		} catch {
+			setError("Could not reach the server — try again.");
+			return false;
+		}
+	}, []);
+
 	// One apply seam over both write paths: a pick names provider + id +
 	// level; chat mode writes the session's own record (any pick pins it),
 	// draft mode composes the strong slot (siblings preserved,
@@ -265,12 +292,17 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			if (chatId) {
 				// The route merges: null (not undefined, which JSON drops) clears the old level.
 				void saveChat({ model: { provider, id }, thinkingLevel: level ?? null });
+			} else if (provider === CLAUDE_CODE_PROVIDER) {
+				void saveNewChats({ id, thinkingLevel: level });
 			} else {
-				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				void (async () => {
+					if (newOnClaudeCode && !(await saveNewChats(null))) return;
+					// composeSlotModel's empty-string convention: no level = unset.
+					await save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				})();
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, newOnClaudeCode, save, saveChat, saveNewChats],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -395,8 +427,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
 						recommended
-						// Without a session the pick is the strong slot, which Claude Code can't be.
-						models={chatId ? catalog?.models : catalog?.models.filter(isSlotPickable)}
+						models={catalog?.models}
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						onPick={pickModel}
@@ -405,7 +436,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 								? "No models — add a provider key in Keys"
 								: chatId
 									? "This session's model"
-									: "Strong tier — the default for new sessions"
+									: newOnClaudeCode
+										? "New sessions start here; imports and background work stay on the strong tier"
+										: "Strong tier — the default for new sessions"
 						}
 					/>
 				</MenuShell>

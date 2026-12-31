@@ -10,12 +10,15 @@
  */
 
 import type { EngineOptions, ResolvedModelSpec } from "../agent/models.ts";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { CLAUDE_CODE_MODELS } from "../agent/claude-code/provider.ts";
 import { runnerStatus, type RunnerAddress } from "../agent/claude-code/runner-client.ts";
-import { AdminPolicyCorrupt, modelKey } from "../core/contracts/admin.ts";
+import { AdminPolicyCorrupt, modelKey, type ClaudeCodeNewChats } from "../core/contracts/admin.ts";
+import type { CatalogDefaults } from "../core/contracts/models.ts";
 import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, type ClaudeCodeStatus } from "../core/contracts/claude-code.ts";
 import { ModelNotAllowedError } from "../core/settings.ts";
 import { multiUser, requireTenant } from "../core/tenant-context.ts";
-import { claudeCodeEnabled, setClaudeCodeEnabled } from "./policy.ts";
+import { claudeCodeEnabled, claudeCodeNewChats, setClaudeCodeEnabled, setClaudeCodeNewChats } from "./policy.ts";
 
 /** The turn engine's purposes (src/server/chat-handler.ts): the only engines
  *  a claude-code spec may build. */
@@ -51,19 +54,43 @@ export function claudeCodeStatus(): Promise<ClaudeCodeStatus> {
 
 const corrupt = () => Response.json({ error: "admin_policy_corrupt" }, { status: 500 });
 
+/** What the caller's new chats start on when that is Claude Code, else null
+ *  (the strong slot): the admin chose it, and it could run right now. */
+export function claudeCodeNewChatDefault(): CatalogDefaults | null {
+	if (multiUser() && !requireTenant().isAdmin) return null;
+	const chosen = claudeCodeEnabled() && runnerAddress() ? claudeCodeNewChats() : undefined;
+	if (!chosen || !CLAUDE_CODE_MODELS.some((m) => m.id === chosen.id)) return null;
+	return { model: { provider: CLAUDE_CODE_PROVIDER, id: chosen.id }, ...(chosen.thinkingLevel && { thinkingLevel: chosen.thinkingLevel }) };
+}
+
+/** `newChats` from a PUT body: null clears it; undefined = malformed. */
+function parseNewChats(raw: unknown): ClaudeCodeNewChats | null | undefined {
+	if (raw === null) return null;
+	const { id, thinkingLevel } = (typeof raw === "object" ? raw : {}) as { id?: unknown; thinkingLevel?: unknown };
+	const model = CLAUDE_CODE_MODELS.find((m) => m.id === id);
+	if (!model) return undefined;
+	if (thinkingLevel === undefined) return { id: model.id };
+	const level = getSupportedThinkingLevels(model).find((l) => l === thinkingLevel);
+	return level && { id: model.id, thinkingLevel: level };
+}
+
 /** GET /api/admin/claude-code → {enabled, status}. The caller checks requireAdmin(). */
 export async function claudeCodeAdminView(): Promise<Response> {
 	return Response.json({ enabled: claudeCodeEnabled(), status: await claudeCodeStatus() });
 }
 
-/** PUT /api/admin/claude-code {enabled: boolean} → {enabled}. 400 on any other
- *  body; 500 admin_policy_corrupt on a corrupt admin.json (never overwritten).
- *  The caller checks requireAdmin(). */
+/** PUT /api/admin/claude-code {enabled: boolean} or {newChats: {id,
+ *  thinkingLevel?} | null} → {enabled}. 400 on any other body; 500
+ *  admin_policy_corrupt on a corrupt admin.json (never overwritten). The
+ *  caller checks requireAdmin(). */
 export function claudeCodeAdminPut(raw: unknown): Response {
-	const enabled = raw && typeof raw === "object" ? (raw as { enabled?: unknown }).enabled : undefined;
-	if (typeof enabled !== "boolean") return Response.json({ error: "enabled must be a boolean" }, { status: 400 });
+	const body = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; newChats?: unknown };
+	const newChats = body.newChats === undefined ? undefined : parseNewChats(body.newChats);
+	if (body.newChats !== undefined && newChats === undefined) return Response.json({ error: "newChats must name a Claude Code model, or be null" }, { status: 400 });
+	if (newChats === undefined && typeof body.enabled !== "boolean") return Response.json({ error: "enabled must be a boolean" }, { status: 400 });
 	try {
-		setClaudeCodeEnabled(enabled);
+		if (typeof body.enabled === "boolean") setClaudeCodeEnabled(body.enabled);
+		if (newChats !== undefined) setClaudeCodeNewChats(newChats);
 	} catch (e) {
 		if (e instanceof AdminPolicyCorrupt) return corrupt();
 		throw e;
