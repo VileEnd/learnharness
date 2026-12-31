@@ -1,5 +1,5 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
-import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
+import { newGraphContextMessage, type GraphContextPick, type UnitMark } from "@/src/core";
 import { assertWithinCap, compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt, withTenant } from "@/src/server";
 import { isPolicyRefusal, type ChatListItem } from "@/src/core";
 
@@ -74,7 +74,13 @@ export const POST = withTenant(async (req: Request) => {
 		const chainLines = chainsForSelection(pickedNodes, stores.graphStore.readChains()).map((c) =>
 			formatChainLine(c, Object.fromEntries(byId)),
 		);
-		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
+		// The Continue button's session is a unit: its module and new concepts ride the marker.
+		const rawUnit = (body.graphContext as { unit?: Partial<UnitMark> }).unit;
+		const unit: UnitMark | undefined =
+			kind === "practice" && typeof rawUnit?.module === "string" && Array.isArray(rawUnit.new)
+				? { module: rawUnit.module, new: picks.map((p) => p.id).filter((id) => rawUnit.new!.includes(id)) }
+				: undefined;
+		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines, unit)]);
 	}
 	return Response.json({ id: chat.id, title: chat.title });
 });

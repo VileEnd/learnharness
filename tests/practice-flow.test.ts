@@ -30,7 +30,8 @@ import { createPracticeAgent } from "../src/agent/teacher-agent.ts";
 import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 import { chatStore } from "../src/store/chats.ts";
-import { activeProblemOf, needsContinuation } from "../src/core/index.ts";
+import { activeProblemOf, needsContinuation, newGraphContextMessage } from "../src/core/index.ts";
+import { deriveEvidence, deriveLearnerState } from "../src/core/learner.ts";
 import { PATHS } from "../config.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -256,5 +257,29 @@ describe("practice flow (scripted model)", () => {
 			"the pair carries the shared conclude ack text",
 		);
 		assert.ok(lastSaw(calls, "dismissed"), "the model saw the dismissed outcome");
+	});
+
+	it("a unit: a problem without a target is refused, and the tagged one reaches the learner model", async () => {
+		const chat = createPracticeChat("Test: unit");
+		const pick = { id: "group-order", name: "Order of a subgroup", statement: "It divides the order of the group." };
+		chatStore.saveMessages(chat.id, [newGraphContextMessage([pick], [], { module: "m1", new: [pick.id] })]);
+		const { engine, calls } = scripted([
+			() => fauxAssistantMessage([fauxToolCall("problem", { ...POSE, target: [] }, { id: "call-untagged" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxToolCall("problem", POSE, { id: "call-tagged" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxToolCall("conclude", CONCLUDE, { id: "call-c" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxText("Clean proof.")]),
+		]);
+		const factory = practiceFactory(chat.id, engine);
+		await drainTurn(post(chat.id, { type: "text", text: "go" }), factory);
+		assert.ok(calls[0]!.includes("(new) Order of a subgroup"), "the model sees which concept is new");
+		const posed = chatStore.getChat(chat.id)!.messages;
+		const refused = posed.find((m) => (m as ToolResultMessage).toolCallId === "call-untagged") as LhMessage & ToolResultMessage;
+		assert.equal(refused.isError, true);
+		assert.match((refused.content[0] as { text: string }).text, /target/);
+		assert.equal(activeProblemOf(posed)?.toolCallId, "call-tagged");
+
+		await drainTurn(post(chat.id, { type: "thinking", problemCallId: "call-tagged", text: "it divides p" }), factory);
+		const events = deriveEvidence([chatStore.getChat(chat.id)!], [], new Set([pick.id]));
+		assert.equal(deriveLearnerState(events, [], [pick.id], new Date()).states[pick.id]?.state, "learning");
 	});
 });

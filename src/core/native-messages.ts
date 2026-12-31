@@ -405,6 +405,13 @@ export interface GraphContextPick {
 	statement: string;
 }
 
+/** What makes a practice session a UNIT: the module it was chosen from (its
+ *  settings id) and which of its concepts the learner has never worked on. */
+export interface UnitMark {
+	module: string;
+	new: string[];
+}
+
 /** The session's map context (owner, 2026-10-04): a SEPARATE custom
  *  message BEFORE the learner's first user message — the picked
  *  propositions plus the reasoning chains among them (pre-formatted
@@ -412,7 +419,7 @@ export interface GraphContextPick {
  *  to a user message by toLlmMessages like every marker); `details`
  *  feeds the transcript's collapsible GraphContextCard. No more seed
  *  text glued into the first prompt. */
-export function newGraphContextMessage(picks: readonly GraphContextPick[], chains: readonly string[]): LhMarkerMessage {
+export function newGraphContextMessage(picks: readonly GraphContextPick[], chains: readonly string[], unit?: UnitMark): LhMarkerMessage {
 	// IDS FIRST (owner round 9, 2026-10-05 — the mastery-trace contract):
 	// each proposition is introduced ONCE with its id, name, and statement;
 	// the problem tool's `target` field takes these ids (names normalize to
@@ -427,7 +434,8 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
 		"[Session context] — picked from the learner's knowledge map when starting this session:",
 		"",
 		"Propositions (id — name: statement; the problem tool's target field uses these ids):",
-		...picks.map((p) => `- [${p.id}] ${p.name}: ${p.statement}`),
+		// "(new)" is what the practice prompt's "New concepts" rule reads.
+		...picks.map((p) => `- [${p.id}] ${unit?.new.includes(p.id) ? "(new) " : ""}${p.name}: ${p.statement}`),
 	];
 	if (chains.length > 0) {
 		lines.push("", "Reasoning chains among them (premises → conclusion):", ...chains.map((c) => `- ${c}`));
@@ -438,9 +446,21 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
 		customType: "graph-context",
 		content: lines.join("\n"),
 		display: true,
-		details: { propositions: picks, chains },
+		details: { propositions: picks, chains, ...(unit ? { unit } : {}) },
 		timestamp: Date.now(),
 	};
+}
+
+/** The unit a record is, read from its graph-context marker (message[0]);
+ *  null for every other session. */
+export function unitOf(
+	messages: readonly LhMessage[],
+): { mark: UnitMark; concepts: GraphContextPick[]; startedAt: number } | null {
+	const first = messages[0] as LhMarkerMessage | undefined;
+	if (first?.role !== "custom" || first.customType !== "graph-context") return null;
+	const details = first.details as { propositions?: GraphContextPick[]; unit?: UnitMark } | undefined;
+	if (!details?.unit) return null;
+	return { mark: details.unit, concepts: details.propositions ?? [], startedAt: first.timestamp };
 }
 
 /** The learner's thinking submission (ONE send lane, owner round
