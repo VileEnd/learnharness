@@ -73,6 +73,28 @@ export interface LearnerView extends LearnerSnapshot {
 	sessions: Record<string, string>;
 }
 
+// ─── the next unit (GET /api/learner/next-unit) ──────────────────────────────
+
+/** What the home page's Continue button does next (core/units.ts chooseUnit). */
+export type NextUnit =
+	/** No active module, or nothing new and nothing due in the active ones. */
+	| { kind: "none"; activeModules: boolean }
+	/** The module's latest unit still has an open problem: go back to it. */
+	| { kind: "resume"; module: UnitModule; chatId: string; concepts: UnitConcept[] }
+	/** Start a new unit; `new` lists the concepts without any evidence yet. */
+	| { kind: "start"; module: UnitModule; concepts: UnitConcept[]; new: string[] };
+
+export interface UnitModule {
+	id: string;
+	name: string;
+}
+
+export interface UnitConcept {
+	id: string;
+	name: string;
+	statement: string;
+}
+
 // ─── the "My knowledge" view (GET /api/knowledge) ────────────────────────────
 
 /** One checked concept as the overview lists it. */
