@@ -47,7 +47,7 @@ const label = (model: ModelRef): string => `${model.provider}/${model.id}`;
 export function parseTarget(value: string | undefined): ModelRef {
 	const slash = value?.indexOf("/") ?? -1;
 	if (!value || slash <= 0 || slash === value.length - 1) {
-		throw new Error("--to <provider>/<modelId> is required (e.g. --to anthropic/claude-sonnet-5-5)");
+		throw new Error("--to <provider>/<modelId> is required (e.g. --to anthropic/claude-sonnet-5-6)");
 	}
 	return { provider: value.slice(0, slash), id: value.slice(slash + 1) };
 }

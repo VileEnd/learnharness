@@ -19,6 +19,9 @@ export const RECOMMENDED_MODELS: readonly RecommendedModel[] = [
 		badge: "Recommended",
 		line: "best quality",
 		forms: [
+			{ provider: "anthropic", id: "claude-opus-5-6" },
+			{ provider: "openrouter", id: "anthropic/claude-opus-5.6" },
+			// Only for a catalog without 5.6 (the bundled one, until it is refreshed).
 			{ provider: "anthropic", id: "claude-opus-5-5" },
 			{ provider: "openrouter", id: "anthropic/claude-opus-5.5" },
 		],
@@ -28,6 +31,9 @@ export const RECOMMENDED_MODELS: readonly RecommendedModel[] = [
 		badge: "Recommended",
 		line: "strong and faster",
 		forms: [
+			{ provider: "anthropic", id: "claude-sonnet-5-6" },
+			{ provider: "openrouter", id: "anthropic/claude-sonnet-5.6" },
+			// Only for a catalog without 5.6 (the bundled one, until it is refreshed).
 			{ provider: "anthropic", id: "claude-sonnet-5-5" },
 			{ provider: "openrouter", id: "anthropic/claude-sonnet-5.5" },
 		],

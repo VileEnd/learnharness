@@ -139,7 +139,7 @@ The desktop app stored everything in `%APPDATA%\LearnHarness` (`C:\Users\<you>\A
    LH_DATA_DIR=~/lh-migrate/data npx tsx scripts/migrate-subscription-routes.ts --to <provider>/<modelId>
    LH_DATA_DIR=~/lh-migrate/data npx tsx scripts/migrate-subscription-routes.ts --to <provider>/<modelId> --write
    ```
-   `<provider>/<modelId>` is the pi-ai catalog id, for example `anthropic/claude-sonnet-5-5` or `openrouter/z-ai/glm-5.3-flash`.
+   `<provider>/<modelId>` is the pi-ai catalog id, for example `anthropic/claude-sonnet-5-6` or `openrouter/z-ai/glm-5.3-flash`.
 4. Copy the files to the VM. These commands are for the NixOS VM; on a manual host, copy into `deploy/volumes/learnharness/` with `sudo`. The container hands the files to its own user when it starts:
    ```bash
    scp -r ~/lh-migrate root@learnharness.fritz.box:/root/
