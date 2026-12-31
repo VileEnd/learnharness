@@ -60,7 +60,7 @@ export function putUserPolicy(userId: string, raw: unknown): Promise<Response> {
 }
 
 /** Tenant ids with data: directories of <data>/users/ (multi-user), else the local tenant. */
-function tenantIds(): string[] {
+export function tenantIds(): string[] {
 	if (!multiUser()) return [LOCAL_TENANT.id];
 	try {
 		return fs
