@@ -7,6 +7,8 @@ import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
+import { ContinueButton, unitSession, useNextUnit } from "@/components/continue-button";
+import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { useStrongKeyless, useZeroKeys, ZeroKeysPill } from "@/components/setup-cta";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
@@ -15,7 +17,7 @@ import { useAutoGrow, useCoarsePointer } from "@/components/use-coarse-pointer";
 import { SidebarToggle } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { SessionStarter } from "@/components/start-session";
+import { SessionStarter, type SessionCreation } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -124,7 +126,24 @@ export function Home({
 	};
 	const begin = async () => {
 		const t = topicRef.current.trim();
-		if (!t || busy) return;
+		if (!t) return;
+		// The map context (owner, 2026-10-04): picks in EITHER mode ride
+		// the CREATION as graphContext — the server writes a
+		// graph-context marker as message[0] (a separate custom message
+		// before the learner's first user message, propositions + the
+		// chains among them); the prompt stays the learner's own words.
+		await startSession({
+			title: t,
+			...(mode === "practice" ? { kind: "practice" as const } : {}),
+			...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+			// The Canvas pill's draft choice (default off).
+			...(canvas ? { canvas: true as const } : {}),
+		});
+	};
+	/** The one way a session starts here: a typed topic and a unit share the
+	 *  guards, the busy state and the error line. */
+	const startSession = async (body: SessionCreation) => {
+		if (busy) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -145,21 +164,10 @@ export function Home({
 		setBusy(true);
 		setSendError(null);
 		try {
-			// The map context (owner, 2026-10-04): picks in EITHER mode ride
-			// the CREATION as graphContext — the server writes a
-			// graph-context marker as message[0] (a separate custom message
-			// before the learner's first user message, propositions + the
-			// chains among them); the prompt stays the learner's own words.
 			// A refused create (the spending cap) throws its own copy: no chat
 			// exists, nothing is stashed, and the draft stays. The opening text
 			// travels via per-tab sessionStorage, never the URL.
-			const target = await starterRef.current.start({
-				title: t,
-				...(mode === "practice" ? { kind: "practice" as const } : {}),
-				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-				// The Canvas pill's draft choice (default off).
-				...(canvas ? { canvas: true as const } : {}),
-			}, fetch);
+			const target = await starterRef.current.start(body, fetch);
 			// No settings PUT on create (per-session models, owner
 			// 2026-09-28): the SERVER stamps the newborn from the strong
 			// slot — the same default this surface's model control edits.
@@ -169,6 +177,9 @@ export function Home({
 			setBusy(false);
 		}
 	};
+
+	const nextUnit = useNextUnit();
+	const { open: openSettings } = useSettingsDialog();
 
 	return (
 		<div className="relative h-dvh">
@@ -211,6 +222,15 @@ export function Home({
 			    px-4) so nothing shifts when a session starts (owner). */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
 				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+					{nextUnit && (
+						<ContinueButton
+							unit={nextUnit}
+							busy={busy}
+							onStart={(unit) => void startSession(unitSession(unit))}
+							onResume={(chatId) => router.push(`/chat/${chatId}`)}
+							onModules={() => openSettings("modules")}
+						/>
+					)}
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER

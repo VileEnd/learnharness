@@ -1,10 +1,11 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "@/components/opening-prompt";
-import { chatCreateFailure } from "@/src/core";
+import { chatCreateFailure, type UnitMark } from "@/src/core";
 
-interface SessionCreation {
+export interface SessionCreation {
 	title: string;
 	kind?: "practice" | "notes";
-	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
+	/** `unit` makes a practice session a unit (native-messages.ts unitOf). */
+	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[]; unit?: UnitMark };
 	canvas?: true;
 }
 
