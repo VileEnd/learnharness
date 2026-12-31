@@ -4,6 +4,8 @@
  * <globalDataRoot()>/admin.json by the AdminPolicyStore.
  */
 
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+
 export interface PolicyModel {
 	provider: string;
 	id: string;
@@ -25,6 +27,15 @@ export function isCacheRetentionPref(v: unknown): v is CacheRetentionPref {
 	return v === "short" || v === "long";
 }
 
+/** The Claude Code model an admin's new chats start on. Absent = the strong
+ *  slot, like everyone's. Kept apart from the slots because every background
+ *  job runs on those, and Claude Code serves chat turns only. */
+export interface ClaudeCodeNewChats {
+	/** A Claude Code alias ("sonnet"). */
+	id: string;
+	thinkingLevel?: ThinkingLevel;
+}
+
 export interface AdminPolicy {
 	version: 1;
 	/** Persisted only by an explicit setDefaults; absent = built-in live-catalog defaults at read time. */
@@ -32,7 +43,7 @@ export interface AdminPolicy {
 	users: Record<string, UserPolicy>;
 	/** Claude Code as an admin-only provider. Absent (or anything but
 	 *  `enabled: true`) = off. Optional, so no version bump: older builds ignore it. */
-	claudeCode?: { enabled: boolean };
+	claudeCode?: { enabled: boolean; newChats?: ClaudeCodeNewChats };
 	/** Admin-global prompt-cache retention, applied to conversation turns only
 	 *  (teacher, prober, practice). Absent (or anything unrecognised) = pi-ai's
 	 *  default. Optional, so no version bump. */

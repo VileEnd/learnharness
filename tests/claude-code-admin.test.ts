@@ -272,3 +272,30 @@ test("compaction of a claude-code chat runs on the strong slot", () => {
 		assert.equal(buildCompactionEngine(SONNET, null, opts), null);
 	});
 });
+
+test("the admin's new chats start on Claude Code when chosen, everyone else's and the background stay on the strong slot", async () => {
+	const { POST } = await import("../app/api/chats/route.ts");
+	const born = async (t: { id: string; isAdmin: boolean }) => {
+		const res = await POST(new Request("http://x/api/chats", { method: "POST", headers: headers(t), body: JSON.stringify({ title: "t", kind: "practice" }) }));
+		const { id } = (await res.json()) as { id: string };
+		return runAsTenant({ ...t, name: t.id }, () => stores.chatStore.getChat(id)?.settings);
+	};
+	const put = async (body: unknown) => (await claudeCodeRoute.PUT(adminRequest(ADMIN, body))).status;
+	runAsTenant(ADMIN, () => stores.settingsStore.writeSettings({ version: 1, models: { strong: { model: STRONG, thinkingLevel: "low" } } }));
+	policy.setClaudeCodeEnabled(true);
+
+	assert.equal(await put({ newChats: { id: "sonnet", thinkingLevel: "medium" } }), 200);
+	assert.deepEqual(await born(ADMIN), { model: SONNET, thinkingLevel: "medium" });
+	assert.deepEqual(runAsTenant(ADMIN, () => modelCatalog().defaults), { model: SONNET, thinkingLevel: "medium" });
+	assert.notEqual((await born(USER))?.model?.provider, "claude-code");
+
+	// Switched off, it steps aside; switched on again, the choice is still there.
+	assert.equal(await put({ enabled: false }), 200);
+	assert.deepEqual(await born(ADMIN), { model: STRONG, thinkingLevel: "low" });
+	assert.equal(await put({ enabled: true }), 200);
+	assert.deepEqual((await born(ADMIN))?.model, SONNET);
+
+	assert.equal(await put({ newChats: { id: "gpt" } }), 400);
+	assert.equal(await put({ newChats: null }), 200);
+	assert.deepEqual(await born(ADMIN), { model: STRONG, thinkingLevel: "low" });
+});

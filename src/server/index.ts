@@ -79,7 +79,7 @@ export { currentTenant } from "../core/tenant-context.ts";
 // Admin policy and per-user usage API (multi-user design §10).
 export { adminPolicyView, putDefaultsPolicy, putUserPolicy, adminUsage } from "./admin-policy.ts";
 // Claude Code (admin-only experiment): the admin toggle route and the toggle read.
-export { claudeCodeAdminPut, claudeCodeAdminView } from "./claude-code.ts";
+export { claudeCodeAdminPut, claudeCodeAdminView, claudeCodeNewChatDefault } from "./claude-code.ts";
 export { claudeCodeEnabled, conversationCacheRetention } from "./policy.ts";
 // Admin-global prompt-cache retention for conversation turns.
 export { cacheRetentionAdminPut, cacheRetentionAdminView } from "./cache-retention.ts";

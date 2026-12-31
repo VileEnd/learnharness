@@ -4,7 +4,7 @@
  * from the live catalog's "Cheapest" recommended models.
  */
 
-import { AdminPolicyCorrupt, DEFAULT_MONTHLY_CAP_USD, DENY_ALL_POLICY, isCacheRetentionPref, modelKey, type CacheRetentionPref, type AdminPolicy, type PolicyModel, type UserPolicy } from "../core/contracts/admin.ts";
+import { AdminPolicyCorrupt, DEFAULT_MONTHLY_CAP_USD, DENY_ALL_POLICY, isCacheRetentionPref, modelKey, type CacheRetentionPref, type AdminPolicy, type ClaudeCodeNewChats, type PolicyModel, type UserPolicy } from "../core/contracts/admin.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { recommendedFor } from "../core/recommended-models.ts";
 import { multiUser, requireTenant } from "../core/tenant-context.ts";
@@ -94,7 +94,25 @@ export function claudeCodeEnabled(): boolean {
 
 /** Refuses (throws AdminPolicyCorrupt) on a corrupt file; never persists newUserDefaults. */
 export function setClaudeCodeEnabled(on: boolean): void {
-	stores.adminPolicyStore.writePolicy({ ...stored(), claudeCode: { enabled: on } });
+	const cur = stored();
+	stores.adminPolicyStore.writePolicy({ ...cur, claudeCode: { ...cur.claudeCode, enabled: on } });
+}
+
+/** The stored Claude Code choice for new chats, usable or not; undefined on a corrupt file. */
+export function claudeCodeNewChats(): ClaudeCodeNewChats | undefined {
+	try {
+		return stored().claudeCode?.newChats;
+	} catch (e) {
+		if (!(e instanceof AdminPolicyCorrupt)) throw e;
+		return undefined;
+	}
+}
+
+/** Refuses (throws AdminPolicyCorrupt) on a corrupt file. */
+export function setClaudeCodeNewChats(newChats: ClaudeCodeNewChats | null): void {
+	const cur = stored();
+	const { newChats: _old, ...rest } = cur.claudeCode ?? { enabled: false };
+	stores.adminPolicyStore.writePolicy({ ...cur, claudeCode: { ...rest, ...(newChats && { newChats }) } });
 }
 
 /** The conversation-turn cache retention the admin chose, read fresh on every

@@ -22,7 +22,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { CLAUDE_CODE_MODELS } from "../agent/claude-code/provider.ts";
 import { claudeCodeEnabled } from "./policy.ts";
-import { runnerAddress } from "./claude-code.ts";
+import { claudeCodeNewChatDefault, runnerAddress } from "./claude-code.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { multiUser, requireTenant } from "../core/tenant-context.ts";
 import { settingsStore } from "../store/settings.ts";
@@ -70,10 +70,10 @@ export function catalogDefaultsFor(
 	};
 }
 
-/** The conversation agents' resolved default — what a settings-less chat
- *  runs: the strong slot, i.e. the birth-default for new sessions. */
+/** The birth-default for new sessions: the admin's Claude Code choice, else
+ *  the strong slot. */
 export function catalogDefaults(): CatalogDefaults | null {
-	return catalogDefaultsFor(effectiveSettings().models.strong);
+	return claudeCodeNewChatDefault() ?? catalogDefaultsFor(effectiveSettings().models.strong);
 }
 
 /** Project the resolved per-role specs to the client DTO (pure — the
