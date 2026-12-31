@@ -147,6 +147,12 @@ in
 
   config = {
     virtualisation.docker.enable = true;
+    # Several releases in one week outgrow the weekly prune below, so the
+    # daemon itself keeps the build cache at this size.
+    virtualisation.docker.daemon.settings.builder.gc = {
+      enabled = true;
+      defaultKeepStorage = "10GB";
+    };
     # Every deploy builds images on a small disk: prune weekly. Unused images
     # and build cache older than a week go; recent cache stays so redeploys
     # remain fast. No --volumes: the bind-mounted data is untouched.
