@@ -162,7 +162,7 @@ in
       description = "LearnHarness: weekly docker prune that keeps the rollback images";
       requires = [ "docker.service" ];
       after = [ "docker.service" ];
-      path = [ config.virtualisation.docker.package ];
+      path = [ config.virtualisation.docker.package pkgs.git ]; # deploy.py reads the deployed commits with git
       startAt = "weekly";
       restartIfChanged = false;
       serviceConfig = {
