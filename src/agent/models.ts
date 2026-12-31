@@ -16,6 +16,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { DEFAULT_THINKING_ORDER, isPolicyRefusal, modelNotAllowed } from "../core/settings.ts";
+import { isRetryableRefusal, secondModelId, withSecondModel } from "./refusal-fallback.ts";
 import { observeStream } from "./request-log.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 
@@ -254,14 +255,28 @@ export function piEngineForSpec(requested: ResolvedModelSpec, opts: EngineOption
 		// beneath any retry wrapper, so a retried attempt logs too).
 		streamFn: (requestModel, context, options) => {
 			if (!custom) {
-				return observeStream(
-					models.streamSimple(withoutMessageThreads(requestModel), context, {
-						...options,
-						reasoning: level === "off" ? undefined : level,
-						...(opts.cacheRetention && spec.provider !== CLAUDE_CODE_PROVIDER && { cacheRetention: opts.cacheRetention }),
-					}),
-					{ ...meta(requestModel.id), provider: requestModel.provider },
-				);
+				const call = (target: Model<Api>, targetLevel: ThinkingLevel, hooks?: Pick<NonNullable<typeof options>, "onProviderStreamEvent">) =>
+					observeStream(
+						models.streamSimple(withoutMessageThreads(target), context, {
+							...options,
+							...hooks,
+							reasoning: targetLevel === "off" ? undefined : targetLevel,
+							...(opts.cacheRetention && spec.provider !== CLAUDE_CODE_PROVIDER && { cacheRetention: opts.cacheRetention }),
+						}),
+						{ ...meta(target.id), provider: target.provider },
+					);
+				const secondId = secondModelId(requestModel);
+				const second = secondId ? models.getModel(requestModel.provider, secondId) : undefined;
+				if (!second) return call(requestModel, level);
+				// Each attempt is its own call, so each writes its own log line.
+				let refused = false;
+				const first = call(requestModel, level, {
+					onProviderStreamEvent: (event, m) => {
+						if (isRetryableRefusal(event)) refused = true;
+						return options?.onProviderStreamEvent?.(event, m);
+					},
+				});
+				return withSecondModel(first, () => refused && options?.signal?.aborted !== true, () => call(second, levelFor(second)));
 			}
 			const refusal = customRefusal(spec, opts);
 			const current = piModels();
