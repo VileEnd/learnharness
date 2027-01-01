@@ -26,7 +26,7 @@ import { ClaudeLaunchError, CLAUDE_CODE_NOT_SIGNED_IN_COPY, CLAUDE_CODE_UNREACHA
 import { ContextWindowProbe } from "./context-window.ts";
 import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
-import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
+import { createToolBridge, MCP_TOOL_PREFIX, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 
 /** One CLI run, as the runner (deploy/claude/runner.mjs) accepts it. The runner builds argv,
@@ -282,7 +282,7 @@ class ClaudeTurn {
 				return;
 
 			case "toolUse":
-				if (!block.name.startsWith(`mcp__${BRIDGE_SERVER_NAME}__`)) {
+				if (!block.name.startsWith(MCP_TOOL_PREFIX)) {
 					// Models sometimes call a harness tool by its bare name. With --tools "" the CLI has no such
 					// tool, answers it with an error result and the model retries under the MCP name.
 					if (this.harnessToolNames.has(block.name)) {

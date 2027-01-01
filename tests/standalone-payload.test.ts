@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
+const PDF_DECODERS = ["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => path.join("node_modules", "pdfjs-dist", "wasm", file));
 
 function withPayload(test: (fixture: {
 	root: string;
@@ -29,6 +30,7 @@ function withPayload(test: (fixture: {
 		write(path.join(STANDALONE, PROMPT));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "server", "pwa", "sw.js"));
+		for (const file of PDF_DECODERS) write(path.join(STANDALONE, file));
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
 			cwd: root, encoding: "utf8", timeout: 10_000,
 		}) });
@@ -88,6 +90,15 @@ describe("standalone server payload", () => {
 			const result = run();
 			assert.equal(result.status, 1);
 			assert.match(String(result.stderr), /prompt asset missing/);
+		});
+	});
+
+	it("refuses a payload without the decoders scanned PDFs need", () => {
+		for (const file of PDF_DECODERS) withPayload(({ root, run }) => {
+			fs.rmSync(path.join(root, STANDALONE, file));
+			const result = run();
+			assert.equal(result.status, 1, file);
+			assert.ok(String(result.stderr).includes(file));
 		});
 	});
 

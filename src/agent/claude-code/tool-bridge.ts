@@ -16,7 +16,7 @@ import {
 
 export const BRIDGE_SERVER_NAME = "learnharness";
 
-const MCP_TOOL_PREFIX = `mcp__${BRIDGE_SERVER_NAME}__`;
+export const MCP_TOOL_PREFIX = `mcp__${BRIDGE_SERVER_NAME}__`;
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
 
@@ -41,6 +41,10 @@ type ToolCallWaiter = {
 	resolve: (calls: PendingToolCall[]) => void;
 	reject: (error: Error) => void;
 };
+
+export function toolNameToMcp(name: string): string {
+	return `${MCP_TOOL_PREFIX}${name}`;
+}
 
 export function toolNameFromMcp(name: string): string {
 	return name.startsWith(MCP_TOOL_PREFIX) ? name.slice(MCP_TOOL_PREFIX.length) : name;
@@ -225,7 +229,7 @@ export async function createToolBridge(
 
 	return {
 		mcp: { url: `http://${host}:${port}/mcp`, authorization },
-		allowedTools: tools.map((tool) => `${MCP_TOOL_PREFIX}${tool.name}`),
+		allowedTools: tools.map((tool) => toolNameToMcp(tool.name)),
 		waitForToolCalls: (count) => queue.waitFor(count),
 		resolveToolCall: (call, result) => queue.resolve(call, result),
 		getPendingToolCalls: () => queue.list(),

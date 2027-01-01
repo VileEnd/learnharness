@@ -91,6 +91,22 @@ describe("messageMarkdown", () => {
 		assert.match(md, /\*\(his thinking: mixed up signs\)\*/);
 	});
 
+	it("quiz blocks: the chosen options and the thinking, as today's records store them", () => {
+		const md = messageMarkdown(
+			result("r1", "q1", "quiz", {
+				questionText: "Which ones are symmetric?",
+				correct: false,
+				dontKnow: false,
+				answers: [{ index: 1, label: "AES", value: "aes" }, { index: 3, label: "RSA", value: "rsa" }],
+				thinking: "both are old",
+			}),
+			"r1",
+		)!;
+		assert.match(md, /^The learner chose: AES, RSA$/m);
+		assert.match(md, /The learner answered incorrectly\./);
+		assert.match(md, /\*\(his thinking: both are old\)\*/);
+	});
+
 	it("explain results: the learner's own words are shown", () => {
 		const md = messageMarkdown(
 			result("r1", "e1", "explain", { questionText: "Why does Mercury stay near the Sun?", text: "it never strays far" }),
@@ -120,6 +136,15 @@ describe("messageMarkdown", () => {
 		)!;
 		assert.match(chosen, /^### Question · r1$/m);
 		assert.match(chosen, /The learner chose: second, also the third/);
+		const recorded = messageMarkdown(
+			result("r3", "a3", "ask_user_question", {
+				questionText: "Which way?",
+				answers: [{ label: "second", value: "b", index: 2 }, { label: "third", value: "c", index: 3 }],
+				other: "also the fourth",
+			}),
+			"r3",
+		)!;
+		assert.match(recorded, /The learner chose: second, third, also the fourth$/m);
 		const free = messageMarkdown(
 			result("r2", "a2", "ask_user_question", { questionText: "Why?", text: "because" }),
 			"r2",

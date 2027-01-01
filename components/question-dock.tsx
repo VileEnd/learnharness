@@ -561,7 +561,8 @@ function QuestionDockForm({
 	   CLAMPED at the ends, no wrap (owner: faster to navigate when the
 	   walk stops at the last row). Space acts on the walked row exactly
 	   like a click (multi toggles, single displaces; Other also focuses
-	   its input for typing), Enter submits once an answer exists.
+	   its input for typing), 1–9 act on the row at that position the same
+	   way, Enter submits once an answer exists.
 	   Tab toggles FOCUS between the thinking field and the answer rows
 	   (owner round 3) — nothing else; Shift+Tab is NOT ours (the global
 	   thinking-level cycle owns it). Two guards keep native behavior
@@ -573,6 +574,9 @@ function QuestionDockForm({
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const otherInputRef = useRef<HTMLInputElement>(null);
+	// The key that just moved focus into Other: while it is held, its repeats
+	// must not type into the field.
+	const otherFocusKey = useRef<string | null>(null);
 	const thinkingRef = useRef<HTMLTextAreaElement>(null);
 	const answerRef = useRef<HTMLTextAreaElement>(null);
 	// Touch: Return is a newline, only the button submits (owner decision).
@@ -585,7 +589,7 @@ function QuestionDockForm({
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
-	const kbdAct = (idx: number) => {
+	const kbdAct = (idx: number, key: string) => {
 		if (idx < optionCount) toggle(idx);
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
@@ -600,6 +604,7 @@ function QuestionDockForm({
 			// the field.
 			if (sel.otherSelected) setSel((prev) => ({ ...prev, otherSelected: false, dontKnow: false }));
 			else {
+				otherFocusKey.current = key;
 				otherInputRef.current?.focus();
 				selectOther();
 			}
@@ -664,10 +669,27 @@ function QuestionDockForm({
 				}
 				return;
 			}
+			if (!e.repeat) otherFocusKey.current = null;
+			else if (!modded && otherFocusKey.current === e.key && t === otherInputRef.current) {
+				e.preventDefault();
+				return;
+			}
 			// Keys from a typing surface keep their meaning (arrows move
 			// the caret, space types).
-			if (typing || modded) return;
-			if (e.key === "ArrowDown") {
+			if (typing || modded || e.isComposing) return;
+			if (/^[1-9]$/.test(e.key)) {
+				// 1–9 pick the row at that position on screen; Enter still submits.
+				const idx = Number(e.key) - 1;
+				if (idx >= rowCount || e.defaultPrevented) return;
+				e.preventDefault();
+				if (e.repeat) return; // a held key would toggle the row again and again
+				const leavesOther = kind === "ask" && idx === optionCount && sel.otherSelected;
+				setKbdIdx(idx);
+				kbdAct(idx, e.key);
+				// Focus follows while the user is IN the rows, as for ↑/↓;
+				// deselecting Other must not drop him back into its field.
+				if (!leavesOther && t?.closest?.("[data-kbdrow]")) focusRow(idx);
+			} else if (e.key === "ArrowDown") {
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);
 				setKbdIdx(next);
@@ -695,7 +717,8 @@ function QuestionDockForm({
 			} else if (e.key === " ") {
 				if (kbdIdx === null) return; // plain Space keeps scrolling the page
 				e.preventDefault();
-				kbdAct(kbdIdx);
+				if (e.repeat) return;
+				kbdAct(kbdIdx, e.key);
 			} else if (e.key === "Enter") {
 				if (kbdIdx === null || !canSubmit) return;
 				e.preventDefault();

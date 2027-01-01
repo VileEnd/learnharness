@@ -321,4 +321,12 @@ describe("plan popup (live derivation)", () => {
 		const html = renderToStaticMarkup(<PlanPopup messages={[{ parts: [] }]} onClose={() => {}} />);
 		assert.match(html, /No plan in this session yet\./);
 	});
+
+	it("links only the nodes that have a teaching passage", () => {
+		const html = renderToStaticMarkup(<PlanPopup messages={messages()} onClose={() => {}} nodeLink={id =>
+			id === "a" ? { href: "#message-step", label: "Go to teaching step" } : undefined} />);
+		assert.match(html, /role="group" aria-label="Plan diagram"/);
+		assert.match(html, /<a href="#message-step" aria-label="[^"]+: Go to teaching step"[^>]*><g[^>]*data-testid="plan-node-a"/);
+		assert.equal(html.match(/<a href=/g)?.length, 1);
+	});
 });
