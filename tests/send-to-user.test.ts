@@ -107,7 +107,7 @@ describe("send_to_user model gate", () => {
 				// The prompt is model-independent; the shared delivery bullet is phase-neutral
 				// and conditional on holding the tool. Teach-before-check doctrine is teacher-only.
 				assert.ok(agent.state.systemPrompt.includes("Delivery: when you hold `send_to_user`"), "conditional delivery bullet");
-				assert.equal(agent.state.systemPrompt.includes("a check posed before any teaching has reached him is refused"), kind === "teacher", kind);
+				assert.equal(agent.state.systemPrompt.includes("posed before any teaching has reached him, is refused"), kind === "teacher", kind);
 			}
 		});
 	}

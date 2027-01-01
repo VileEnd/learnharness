@@ -42,6 +42,7 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { docIndex } from "./doc-index.ts";
 import { library } from "./okf-library.ts";
+import { metConceptsNow } from "./learner-now.ts";
 import {
 	extractionEnabled,
 	documentToolsEnabled,
@@ -702,6 +703,7 @@ export async function handleChatInput(
 							libraryBeforeAccess: () => library.ensureFresh(),
 							// The questions' `concepts` tags validate against the whole graph.
 							graphNodes: () => stores.graphStore.readNodes(),
+							metConcepts: metConceptsNow,
 							formats: enabledFormats(effective),
 							canvas,
 							drawingStore: stores.drawingStore,

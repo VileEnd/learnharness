@@ -70,7 +70,7 @@ test("committed-answer reveals keep the first paragraph inline without flattenin
 	const host = document.createElement("div"); document.body.append(host);
 	const root = createRoot(host);
 	try {
-		await act(async () => root.render(<AnsweredCard answer={answer} input={input} />));
+		await act(async () => root.render(<AnsweredCard answer={answer} input={input} solved />));
 		const paragraphs = host.querySelectorAll("p");
 		assert.equal(paragraphs.length, 3, "question plus two committed-answer paragraphs");
 		assert.ok(paragraphs[1]!.parentElement!.classList.contains("[&>p:first-child]:inline"));

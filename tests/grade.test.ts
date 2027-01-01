@@ -19,7 +19,7 @@ import {
 import { gradeTool, gradeInputObject } from "../src/agent/tools/grade.ts";
 import { GradeChip } from "../components/artifacts/grade-chip.tsx";
 import type { ChatRecord } from "../src/core/contracts.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
 import { deriveEvidence } from "../src/core/learner.ts";
 import { chat, explain, grade, quiz } from "./learner-helpers.ts";
 
@@ -129,6 +129,14 @@ describe("grade", () => {
 		assert.equal(events[0]!.misconception, undefined);
 	});
 
+	it("the answer the model reads names its call, so a grade can cite it", () => {
+		const read = (tool: string, answer: object) => JSON.parse((newAnswerResult("call_7", tool, answer).content[0] as { text: string }).text);
+		assert.equal(read("explain", { kind: "explain", text: "because" }).toolCallId, "call_7");
+		assert.equal(read("recall", { kind: "explain", text: "because" }).toolCallId, "call_7");
+		assert.equal("toolCallId" in read("quiz", { kind: "quiz", answers: [] }), false, "the browser grades a quiz");
+		assert.equal("toolCallId" in read("explain", { kind: "explain", dismissed: true }), false, "nothing to grade");
+	});
+
 	it("a long note is truncated at a word boundary within 140 characters, not refused", async () => {
 		const long = "he had the sign right but missed the factor of two when differentiating the exponent ".repeat(4).trim();
 		const chatStore = storeOf(explain("e1"));
@@ -142,7 +150,7 @@ describe("grade", () => {
 		// the fold and the chip read the raw record with the same heal
 		const events = deriveEvidence([chat("c1", [...explain("e1", { concepts: ["n1"] }), ...grade("g1", "e1", "partly", { note: long })])], [], new Set(["n1"]) as never);
 		assert.ok(events[0]!.note!.length <= 140 && events[0]!.note!.endsWith("\u2026"));
-		const html = renderToStaticMarkup(React.createElement(GradeChip, { part: { type: "tool-grade", state: "output-available", input: { grade: "partly", note: long } } as never }));
+		const html = renderToStaticMarkup(React.createElement(GradeChip, { part: { type: "tool-grade", state: "output-available", input: { grade: "correct", note: long } } as never }));
 		assert.ok(html.includes("\u2026"));
 	});
 
@@ -172,9 +180,10 @@ describe("grade", () => {
 describe("grade chip", () => {
 	const part = (input: unknown, state = "output-available") => ({ type: "tool-grade", state, toolCallId: "g1", input });
 	it("renders `counted as: partly` quietly", () => {
-		const html = renderToStaticMarkup(React.createElement(GradeChip, { part: part({ question: "e1", grade: "partly", note: "half" }) }));
-		assert.match(html, /counted as: partly/);
-		assert.match(html, /title="half"/);
+		const chip = (grade: string) => renderToStaticMarkup(React.createElement(GradeChip, { part: part({ question: "e1", grade, note: "half" }) }));
+		assert.match(chip("partly"), /counted as: partly/);
+		assert.doesNotMatch(chip("partly"), /half/, "the note may say what was missed");
+		assert.match(chip("correct"), /title="half"/);
 	});
 	it("renders nothing for a refused call or a malformed input", () => {
 		assert.equal(renderToStaticMarkup(React.createElement(GradeChip, { part: part({ grade: "partly" }, "output-error") })), "");

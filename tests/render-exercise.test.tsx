@@ -313,7 +313,7 @@ describe("answered exercise card", () => {
 		assert.match(html, /data-testid="exercise-blanks"/);
 		assert.match(html, /data-correct="false"/);
 		assert.match(html, /data-correct="true"/);
-		assert.match(html, /Because maths/);
+		assert.doesNotMatch(html, /Because maths/, "partly right: the reason stays held");
 		assert.match(html, /1\/2 blanks right/);
 		assert.match(html, /2 attempts/);
 		assert.match(html, /1 hint/);

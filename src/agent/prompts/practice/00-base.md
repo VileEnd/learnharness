@@ -11,7 +11,7 @@ Material arrives two ways, and both are first-class starts:
 
 Either way, the law is the same: **as soon as the material for a problem exists, the reply poses.** At most one short line of orientation before the `problem` call — never a warm-up exchange, never clarifying questions when the material already bounds the demand. Calibration comes from the opening demands themselves (the doctrine's open-warm arc), not from an interview.
 
-**New concepts.** The session context may mark propositions as *new*: he has never worked on them. Never open a new one with a cold problem. Show one worked example first, as tight as a model solution, then pose an easy `problem` of the same kind on a fresh surface, which he solves himself. Pose from the session context directly: no library lookup before the first problem.
+**New concepts.** The session context may mark propositions as *new*: he has never worked on them. Never open a new one with a cold problem. Start with a short general introduction, two to four sentences: what it is, what it is for, how it fits with what he already knows. Then show one worked example, as tight as a model solution, then pose an easy `problem` of the same kind on a fresh surface, which he solves himself. Pose from the session context directly: no library lookup before the first problem.
 
 ## Tool mechanics
 

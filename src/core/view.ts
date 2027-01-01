@@ -36,7 +36,7 @@ import { attachmentsOf, type AttachmentRef } from "./attachments.ts";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { stripInternalLabels } from "./internal-labels.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { hintReplyMessages, modelSolutionForConclude, redundantTextBlocks, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, WORK_TOOLS, workAnswerForGrade } from "./native-messages.ts";
+import { correctlyGradedIds, hintReplyMessages, modelSolutionForConclude, redundantTextBlocks, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, WORK_TOOLS, workAnswerForGrade } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
@@ -179,6 +179,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// Replies to a hint request or a submission: the only prose the mid-text
 	// rung-label strip touches (the header strip runs everywhere).
 	const hintReplies = hintReplyMessages(messages);
+	const solvedIds = correctlyGradedIds(messages);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -301,6 +302,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
 					}
+					// The card holds the committed answer until a grade calls it correct.
+					if (solvedIds.has(block.id) && (block.name === "explain" || block.name === "recall")) part.solved = true;
 					if (block.name === SEND_TO_USER_TOOL) {
 						// Failed/aborted generations never execute their calls;
 						// the provider error/abort UI already owns that outcome.

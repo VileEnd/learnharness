@@ -282,25 +282,63 @@ export const VISIBLE_TEACHING_MIN_CHARS = 200;
 export function visibleTeachingSinceLastInput(
 	messages: readonly unknown[],
 	pendingTurnMessages: readonly unknown[] = [],
+	minChars = VISIBLE_TEACHING_MIN_CHARS,
 ): boolean {
-	const all = [...messages, ...pendingTurnMessages] as LhMessage[];
-	let start = 0;
-	for (let i = all.length - 1; i >= 0; i--) {
-		if (isInputBoundary(all[i])) {
-			start = i + 1;
-			break;
-		}
-	}
-	const since = all.slice(start);
+	const since = sinceLastInput([...messages, ...pendingTurnMessages] as LhMessage[]).since;
 	const failed = failedOutputCallIds(since);
 	for (const m of since) {
 		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
 		for (const block of m.content) {
-			if (block.type === "text" && block.text.replace(/\s/g, "").length >= VISIBLE_TEACHING_MIN_CHARS) return true;
+			if (block.type === "text" && solidLength(block.text) >= minChars) return true;
 			if (block.type === "toolCall" && sendToUserText(block) !== undefined && !failed.has(block.id)) return true;
 		}
 	}
 	return false;
+}
+
+/** The learner's latest input (isInputBoundary) and the messages after it. */
+function sinceLastInput(messages: readonly LhMessage[]): { input: LhMessage | undefined; since: readonly LhMessage[] } {
+	const at = messages.findLastIndex((m) => isInputBoundary(m));
+	return { input: messages[at], since: messages.slice(at + 1) };
+}
+
+const solidLength = (text: string): number => text.replace(/\s/g, "").length;
+
+/** A check with less prose than this before it arrives open: there is no reading to protect. */
+export const READING_MIN_CHARS = 600;
+
+/** Non-whitespace characters of prose delivered to the learner since their last input. */
+export function readingLengthSinceLastInput(messages: readonly LhMessage[]): number {
+	const { since } = sinceLastInput(messages);
+	const failed = failedOutputCallIds(since);
+	let length = 0;
+	for (const m of since) {
+		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+		for (const block of m.content) {
+			if (block.type === "text") length += solidLength(block.text);
+			else if (block.type === "toolCall" && !failed.has(block.id)) length += solidLength(sendToUserText(block) ?? "");
+		}
+	}
+	return length;
+}
+
+/** Is the learner's latest input an answer that missed? Quiz and exercise answers carry their own
+ *  verdict; an answer in the learner's own words missed once a `grade` since then says so. */
+export function followsMiss(messages: readonly LhMessage[]): boolean {
+	const { input, since } = sinceLastInput(messages);
+	if (input?.role !== "toolResult") return false;
+	const answer = input.details as { dismissed?: unknown; dontKnow?: unknown; correct?: unknown } | null | undefined;
+	if (!answer || answer.dismissed === true) return false;
+	if (answer.dontKnow === true || answer.correct === false) return true;
+	return since.some(
+		(m) =>
+			m.role === "assistant" &&
+			m.content.some((b) => {
+				if (b.type !== "toolCall" || b.name !== "grade") return false;
+				const args = b.arguments as { question?: unknown; grade?: unknown } | undefined;
+				return args?.question === input.toolCallId && args.grade !== "correct";
+			}),
+	);
 }
 
 // ─── id minting ──────────────────────────────────────────────────────────────
@@ -344,12 +382,16 @@ export function newAnswerResult(
 	toolName: string,
 	answer: unknown,
 ): LhMessage & ToolResultMessage {
+	const compact = compactAnswerForModel(answer as QuestionAnswerData);
+	// A free-text answer is graded by the model, and `grade` takes the call's id,
+	// which a model is told nowhere else.
+	const gradable = compact.kind === "explain" && compact.dismissed !== true;
 	return {
 		id: newMessageId(),
 		role: "toolResult",
 		toolCallId,
 		toolName,
-		content: [{ type: "text", text: JSON.stringify(compactAnswerForModel(answer as QuestionAnswerData)) }],
+		content: [{ type: "text", text: JSON.stringify(gradable ? { toolCallId, ...compact } : compact) }],
 		// 0.87.1 narrowed ToolResultMessage.details to JsonRepresentation —
 		// our payloads are JSON-safe answer structures, so the cast is honest.
 		details: answer as ToolResultMessage["details"],
@@ -790,6 +832,21 @@ export function workAnswerForGrade(messages: readonly LhMessage[], gradeInput: u
 		}
 	}
 	return undefined;
+}
+
+/** The ids of the questions a recorded `grade` call judged correct. */
+export function correctlyGradedIds(messages: readonly LhMessage[]): ReadonlySet<string> {
+	const clean = cleanToolCallIds(messages);
+	const out = new Set<string>();
+	for (const m of messages) {
+		if ((m as { role?: string }).role !== "assistant") continue;
+		for (const block of (m as AssistantMessage).content) {
+			if (block.type !== "toolCall" || block.name !== "grade" || !clean.has(block.id)) continue;
+			const args = block.arguments as { question?: unknown; grade?: unknown } | undefined;
+			if (args?.grade === "correct" && typeof args.question === "string") out.add(args.question);
+		}
+	}
+	return out;
 }
 
 /** The submissions made on one canvas task, in order. */

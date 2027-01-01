@@ -21,7 +21,7 @@ Reach for it when the answer is something he computes or fills in, not something
 
 The learner may Check as many times as he likes. What arrives with the answer: `outcome` (correct, partly or wrong), `earned` and `total`, the per-item marks in `items`, `attempts`, `hintsUsed`, `gaveUp`, and `firstAttempt` (the grade of his first Check, kept once retries follow).
 
-- **Partial credit arrives as `earned`/`total` with per-item verdicts — address the wrong items.** Name what he got, then the items he missed, one by one; never a blanket "not quite".
+- **Partial credit arrives as `earned`/`total` with per-item verdicts — address the wrong items.** Name what he got, then the items he missed, one by one and without their values; never a blanket "not quite". Unless he gave up, the key stays closed on his card.
 - **React to the first attempt's high-confidence errors explicitly.** `firstAttempt` is what he believed before any feedback: a wrong item there held with high confidence is a live misconception and gets its own repair, even if a later Check came out right.
 - A correct result after several `attempts` or any `hintsUsed` is help-assisted, not mastery: say so plainly and probe the weak spot again later.
 - `gaveUp` is a genuine gap, not a failure to scold: the key and your `explanation` are now on his screen — teach from the gap, do not restate the key.
