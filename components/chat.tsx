@@ -98,6 +98,8 @@ import {
 	teachStepIndex,
 	toolQuestionKind,
 	questionNeedsReveal,
+	READING_MIN_CHARS,
+	readingLengthSinceLastInput,
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
@@ -501,7 +503,7 @@ export const TranscriptRow = memo(function TranscriptRow({
 											// transcript; answered ones render as graded records.
 											if (part.state === "output-available") {
 												return (
-													<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} />
+													<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} solved={part.solved === true} />
 												);
 											}
 											return null;
@@ -888,11 +890,13 @@ export function Chat({
 	// A pending question can never precede its phase's seam in the transcript (the teacher's turn
 	// ends at the question call), so the session's current phase IS the
 	// question's phase.
-	const requiresReveal = pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
+	// With little prose before it there is no reading to protect: it arrives open.
+	const somethingToRead = useMemo(() => readingLengthSinceLastInput(nativeMessages) >= READING_MIN_CHARS, [nativeMessages]);
+	const requiresReveal = pending !== null && somethingToRead && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
 	// A teach-phase canvas CHECK arrives behind the same reveal bar (the work
 	// dock owns that state itself); a prediction never does.
 	const workRequiresReveal =
-		pending === null && activeWork !== null && questionNeedsReveal(activeWork.tool, activeWork.input, phaseAt3(messages));
+		pending === null && activeWork !== null && somethingToRead && questionNeedsReveal(activeWork.tool, activeWork.input, phaseAt3(messages));
 	// The workspace closes when its subject goes (graded, dismissed, concluded) and
 	// when a side question takes the dock: answer it, then re-open the canvas.
 	const noCanvasTarget = canvasTarget === null;

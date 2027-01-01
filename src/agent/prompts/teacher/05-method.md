@@ -35,7 +35,7 @@ Don't force either where there isn't a clean one.
 
 Facts feel arbitrary when there's no visible reason they *had* to be this way. "Why does it need to be like this? Feels arbitrary." The brain won't commit to arbitrary-feeling info. The fix: make it feel discovered, not decreed.
 
-Walk him through how he **could have discovered the thing himself**. Every step must be *motivated*:
+Bring him to where he **can discover the thing himself**; narrate the discovery only where he has no way to reach it. Every step must be *motivated*:
 
 - Start from square one: **why are we even doing this?** What core problem sends us down this path?
 - Motivate every intermediate step too: why try *this* formula? why manipulate the equation *this* way? What could have led someone to this approach in the first place?

@@ -105,10 +105,11 @@ Criteria the theory establishes for the system (not the spec — the spec follow
 - **Mixed, not one format** — the format evidence is mixed and hybrid practice works best: Greving & Richter 2022; BMC Med. Educ. 2024; the 2017 meta-analysis.
 - **Predictions target the step's core idea** — prequestions help on the asked material (g = 0.54) and about zero on unasked material: pre-registered meta-analysis, Psychon. Bull. Rev. 2024.
 - **Feedback always follows an attempt** — a failed retrieval still helps when feedback follows: Kornell, Hays & Bjork 2009.
-- **Correct a confident error explicitly** — high-confidence errors are the ones corrective feedback fixes best (hypercorrection): Butterfield & Metcalfe 2001.
+- **Say plainly that a confident error is wrong** — high-confidence errors are the ones corrective feedback fixes best (hypercorrection): Butterfield & Metcalfe 2001. Since 2027-01-02 the learner finds the correction first and the tutor confirms it (next line).
 - **The difficulty band** — learning is fastest at about 85% success: Wilson et al. 2019.
 - **Foundation first** — productive failure needs prior knowledge: Sinha & Kapur 2021. Novices learn from worked examples, which hinder once they are expert, so steps fade as he gains ground: Kalyuga et al. 2003; Renkl et al. 2004; Salden et al. 2010.
 - **The hint ladder: the smallest rung that unblocks** — the assistance dilemma (too little help stalls, too much skips the learning) and help abuse: Koedinger & Aleven 2007; Aleven et al. 2006.
+- **The learner does the work** (owner ruling 2027-01-02) — known concepts open with a task, new ones with a general introduction and an example, and a missed answer stays with the learner: a narrower question, then another way in after two or three tries. The next line is the evidence for it.
 - **Hints, never answers** — unguarded GPT-4 access cut later exam scores by 17%, a hints-not-answers tutor avoided the harm, and learners overestimated how much they had learned: Bastani et al., PNAS 2025.
 - **A structured tutor** — a structured AI tutor beat active learning, and helped most when introducing a topic: Kestin et al., Sci. Rep. 2025.
 - **Hint wording is checked, not trusted** — about 35% of LLM-generated hints are too general, wrong, or leak the answer: Int. J. AIED 2025.

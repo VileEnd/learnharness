@@ -366,6 +366,7 @@ export function createTeacherAgent(
 	const turn = {
 		messages: () => holder.agent?.state.messages ?? [],
 		hasSendToUser: () => holder.agent?.state.tools.some((t) => t.name === SEND_TO_USER_TOOL) ?? false,
+		...(ctx?.metConcepts ? { metConcepts: ctx.metConcepts } : {}),
 	};
 	const tools = opts.tools ?? (ctx ? createTeacherTools({ quizMechanic: opts.quizMechanic, turn, resolveCallId: opts.resolveCallId, ...ctx }, opts.toolToggles) : bareQuestionTools());
 	const agent = baseAgentOptions("teacher", opts, Object.values(tools));

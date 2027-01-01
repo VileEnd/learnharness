@@ -200,7 +200,7 @@ export const quizInputBase = Type.Object({
 	),
 	explanation: Type.String({
 		description:
-			"REQUIRED. Explanation revealed AFTER the learner answers (shown whether they got it right or wrong). " +
+			"REQUIRED. Explanation shown with the correct answer, once the learner is right or asks for it. " +
 			"Use it to reinforce why the correct answer is correct. It is written BEFORE correctAnswer by design: " +
 			"reason it out first, then commit the answer the reasoning supports.",
 	}),
@@ -269,9 +269,10 @@ export function questionNeedsReveal(tool: string, rawInput: unknown, phase: stri
 const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check")], {
 	description:
 		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
-		"you teach the step (its own turn; the learner answers, then your teaching resolves it — arrives open, never " +
-		"collapsed); check = posed AFTER the step's teaching is complete (arrives collapsed behind the Check your " +
-		"understanding reveal). ONE question per turn either way.",
+		"you teach the step (its own turn; the learner answers, and your reply builds on it — arrives open, never " +
+		"collapsed); check = posed once he has what he needs to do it: after the step's teaching, or at once on " +
+		"something he has met before (arrives collapsed behind the Check your understanding reveal when there is " +
+		"something to read before it). ONE question per turn either way.",
 });
 
 
@@ -320,7 +321,7 @@ export const quizDisplayInputSchema = Type.Object({
 // Quiz mechanics WITHOUT options: the learner answers in his own words.
 // The SYCOPHANCY MITIGATION is structural — the model commits to the full
 // correct answer BEFORE posing (the commitment rides the persisted call
-// args, is revealed to the learner on submit, and is restated in the answer
+// args, is shown to the learner once graded correct or asked for, and is restated in the answer
 // result the model grades against; the client never grades free text).
 // ONE committed answer, reasoning included (owner ruling 2026-09-27: the
 // separate explanation field was quiz remnant — collapsed away).
@@ -337,7 +338,7 @@ export const explainInputBase = Type.Object({
 			"REQUIRED. The full correct answer in your own words, reasoning included — COMMITTED before the learner " +
 			"ever sees the question. The commitment is immutable: when his answer returns, grade it strictly against this " +
 			"text — never revise the commitment after seeing his words, and never mark a wrong answer right to be kind. " +
-			"It is shown to him on submit; your next reply grades the nuance of what he wrote.",
+			"He sees it once you grade him correct, or when he asks for it; your next reply grades the nuance of what he wrote.",
 	}),
 	details: Type.Optional(
 		Type.String({ description: "Optional extra context or instructions shown under the question." }),

@@ -16,9 +16,9 @@ after(() => {
 	fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-const { visibleTeachingSinceLastInput, SEND_TO_USER_TOOL, asAgentMessages, newUserMessage } = await import("../src/core/native-messages.ts");
+const { followsMiss, readingLengthSinceLastInput, visibleTeachingSinceLastInput, SEND_TO_USER_TOOL, asAgentMessages, newUserMessage } = await import("../src/core/native-messages.ts");
 const { createTeacherAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
-const { teachExerciseToolFor } = await import("../src/agent/tools.ts");
+const { teachExerciseToolFor, teachGuardFor } = await import("../src/agent/tools.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
@@ -244,5 +244,43 @@ describe("teach exercise guard", () => {
 	it("allows a check exercise after visible teaching, and a prediction without it", async () => {
 		assert.equal((await run([user(), assistant([{ type: "text", text: LONG }])], "check")).isError, false);
 		assert.equal((await run([user()], "predict")).isError, false);
+	});
+});
+
+describe("a check after a miss, and on something already met", () => {
+	const answered = (details: object, tool = "quiz"): LhMessage => ({ ...result("q", tool), details }) as unknown as LhMessage;
+	const graded = (grade: string) => assistant([{ type: "toolCall", id: "g", name: "grade", arguments: { question: "q", grade } }], "g");
+	const view = (messages: LhMessage[], met: string[] = []) => ({ messages: () => messages, hasSendToUser: () => true, metConcepts: () => new Set(met) });
+
+	it("followsMiss: the learner's latest input is a wrong or unknown answer", () => {
+		assert.equal(followsMiss([answered({ kind: "quiz", correct: false })]), true);
+		assert.equal(followsMiss([answered({ kind: "quiz", correct: false, dontKnow: true })]), true);
+		assert.equal(followsMiss([answered({ kind: "quiz", correct: true })]), false);
+		assert.equal(followsMiss([answered({ kind: "quiz", dismissed: true })]), false);
+		assert.equal(followsMiss([answered({ kind: "quiz", correct: false }), user()]), false, "a later message is the latest input");
+		const words = answered({ kind: "explain", text: "hm" }, "explain");
+		assert.equal(followsMiss([words]), false, "own words are judged by grade");
+		assert.equal(followsMiss([words, graded("partly")]), true);
+		assert.equal(followsMiss([words, graded("correct")]), false);
+	});
+
+	it("after a miss a short visible reply is enough, silence is not", () => {
+		const miss = answered({ kind: "quiz", correct: false });
+		const reply = assistant([{ type: "text", text: "The order is right. What decides who sends first?" }]);
+		assert.equal(teachGuardFor(view([miss, reply]))("explain", "check", undefined), null);
+		assert.match(teachGuardFor(view([miss]))("explain", "check", undefined)!, /No visible teaching/);
+		assert.match(teachGuardFor(view([user(), reply]))("explain", "check", undefined)!, /No visible teaching/, "new material still needs teaching");
+	});
+
+	it("a check may open when every tagged concept has been met", () => {
+		const guard = () => teachGuardFor(view([user()], ["n_met"]));
+		assert.equal(guard()("explain", "check", ["n_met"]), null);
+		assert.match(guard()("explain", "check", ["n_met", "n_new"])!, /No visible teaching/);
+		assert.match(guard()("explain", "check", [])!, /tag its `concepts`/);
+	});
+
+	it("readingLengthSinceLastInput counts delivered prose only", () => {
+		assert.equal(readingLengthSinceLastInput([assistant([{ type: "text", text: "before" }]), user(), assistant([{ type: "text", text: "a b" }, sendCall("cde")])]), 5);
+		assert.equal(readingLengthSinceLastInput([user(), assistant([sendCall("cde")]), result("s1", SEND_TO_USER_TOOL, true)]), 0);
 	});
 });

@@ -19,7 +19,7 @@ import type { QuizMechanic } from "../core/settings.ts";
 import { resolveQuizMechanic } from "../core/settings-resolution.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import { resolveTargetId } from "../core/chains.ts";
-import { activeWorkOf, visibleTeachingSinceLastInput } from "../core/native-messages.ts";
+import { activeWorkOf, followsMiss, visibleTeachingSinceLastInput, type LhMessage } from "../core/native-messages.ts";
 import { ungradedAnsweredRecalls } from "../core/learner.ts";
 import type { GraphNode, JobRecord } from "../core/contracts.ts";
 import type { ChatStore, DrawingStore, JobStore } from "../core/ports.ts";
@@ -188,8 +188,8 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 		"Unlike ask_user_question (which collects preferences/decisions with no right answer), " +
 		delta.name +
 		" always has a " +
-		"correct answer supplied by you, marks the learner's selection right/wrong, reveals the correct answer, and " +
-		"can show an explanation. Options-only: single-select or multi-select, plus an automatic 'I don't know' " +
+		"correct answer supplied by you, marks the learner's selection right/wrong, and shows the correct answer and " +
+		"your explanation once he is right or asks for them. Options-only: single-select or multi-select, plus an automatic 'I don't know' " +
 		"choice so the learner can signal a genuine gap instead of guessing. An always-present optional thinking " +
 		"field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. " +
 		"No free-text answers — for non-graded questions use ask_user_question instead. " +
@@ -228,7 +228,7 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
 		" always has one. THE COMMITMENT RULE: " +
 		"correctAnswer is the FULL correct answer in your own words, reasoning included, COMMITTED before he ever " +
 		"sees the question. When his answer returns, grade it strictly against the commitment — never revise it " +
-		"after seeing his words. He sees the committed answer on submit. " +
+		"after seeing his words. He sees the committed answer once you grade him correct, or when he asks for it. " +
 		(nodeId
 			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. "
 			: "") +
@@ -280,7 +280,7 @@ export function teachExplainToolFor(
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
 			if (problems.length > 0) return invalidInputResult("explain", problems);
-			const refusal = guard("explain", input.type);
+			const refusal = guard("explain", input.type, input.concepts);
 			if (refusal) return invalidInputResult("explain", [refusal]);
 			return questionResult();
 		},
@@ -403,7 +403,7 @@ export function teachExerciseToolFor(
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
 			if (problems.length > 0) return invalidInputResult("exercise", problems);
-			const refusal = guard("exercise", input.type);
+			const refusal = guard("exercise", input.type, input.concepts);
 			if (refusal) return invalidInputResult("exercise", [refusal]);
 			return questionResult();
 		},
@@ -558,18 +558,28 @@ export interface TeachTurnView {
 	messages: () => readonly unknown[];
 	/** Whether send_to_user is registered for this turn's model. */
 	hasSendToUser: () => boolean;
+	/** The concepts the learner has got right before: a check on these may open without teaching. */
+	metConcepts?: () => ReadonlySet<string>;
 }
 
 /** One guard per registry (= per turn): refuses a `check` question when no
- *  visible teaching reached the learner since his last input. A repeat
+ *  visible teaching reached the learner since his last input. Two cases need
+ *  no lesson first: a check whose tagged concepts he has all met before, and
+ *  the next question after a miss, where some visible reply is enough. A repeat
  *  refusal of the same tool is allowed on the third attempt (warned), so a
  *  stubborn model can never loop forever. Predictions are exempt. */
 const GUARD_MAX_REFUSALS = 2;
+const MISS_REPLY_MIN_CHARS = 20;
 export function teachGuardFor(view: TeachTurnView | undefined) {
 	const refusals = new Map<string, number>();
-	return (tool: "quiz" | "explain" | "exercise" | "work", type: string | undefined): string | null => {
+	return (tool: "quiz" | "explain" | "exercise" | "work", type: string | undefined, concepts: readonly string[] = []): string | null => {
 		if (!view || type !== "check") return null;
-		if (visibleTeachingSinceLastInput(view.messages(), [])) return null;
+		const messages = view.messages() as readonly LhMessage[];
+		if (visibleTeachingSinceLastInput(messages, [], followsMiss(messages) ? MISS_REPLY_MIN_CHARS : undefined)) return null;
+		if (concepts.length > 0 && view.metConcepts) {
+			const met = view.metConcepts();
+			if (concepts.every((id) => met.has(id))) return null;
+		}
 		const n = refusals.get(tool) ?? 0;
 		if (n >= GUARD_MAX_REFUSALS) {
 			console.warn(`[teach-guard] ${tool}: check allowed after ${n} refusals with no visible teaching`);
@@ -583,7 +593,8 @@ export function teachGuardFor(view: TeachTurnView | undefined) {
 				: "Write your teaching as normal text first, then pose the check.") +
 			(tool === "work" || tool === "quiz"
 				? " If this task comes before you teach the step, pose it with type predict instead."
-				: "")
+				: "") +
+			" If it opens on something he has met before, tag its `concepts`: then it may come first."
 		);
 	};
 }
@@ -627,7 +638,7 @@ export function teachQuizToolFor(
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
-			const refusal = guard("quiz", input.type);
+			const refusal = guard("quiz", input.type, input.concepts);
 			if (refusal) return invalidInputResult("quiz", [refusal]);
 			return questionResult();
 		},
@@ -656,6 +667,8 @@ export interface TeacherToolContext extends PlanToolContext {
 	/** The whole-graph node list the questions' `concepts` tags validate
 	 *  against (read fresh per call). Absent = tags are not validated. */
 	graphNodes?: ConceptNodes;
+	/** See TeachTurnView.metConcepts; the teacher agent puts it on `turn`. */
+	metConcepts?: () => ReadonlySet<string>;
 	/** The resolved quizzing mechanic. Absent = derived from `enabled`
 	 *  (legacy tools.explain), else Mixed. */
 	quizMechanic?: QuizMechanic;

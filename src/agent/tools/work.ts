@@ -96,7 +96,7 @@ export function teachWorkToolFor(ctx: WorkToolContext): AgentTool<typeof workInp
 			const open = openTaskProblem(ctx);
 			if (open) problems.push(open);
 			if (problems.length > 0) return invalidInputResult("work", problems);
-			const refusal = guard("work", input.type);
+			const refusal = guard("work", input.type, input.concepts);
 			if (refusal) return invalidInputResult("work", [refusal]);
 			return workResult(ctx.resolveCallId?.(toolCallId) ?? toolCallId);
 		},

@@ -1,10 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { SentAttachments } from "@/components/attachments";
 import { ConfidenceRail } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
 import { ThinkingBlock } from "@/components/thinking-block";
 import { useDisclosure } from "@/components/disclosure-store";
+import { ShowAnswerButton } from "@/components/show-answer";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
@@ -19,14 +21,19 @@ import { answerForPresentation, parseAskInput, parseExerciseInput, parseQuizInpu
  * explanation. Ask answers are NOT graded — a plain record of what was said.
  * (The v1 bug this pins: ask answers must never get quiz grading UI.)
  * Explain answers are graded by the MODEL in its next reply, not by the
- * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
+ * client — the card carries NO verdict chips (owner ruling 2026-09-27).
+ *
+ * THE HELD SOLUTION (owner ruling 2027-01-02: the learner does the work): the
+ * right option, the key, the committed answer and the reason stay behind "Show
+ * answer" until the answer is right. An explain is right once a `grade` says
+ * so (`solved`, joined by projectView); giving up an exercise asks for the key.
  */
 const FILLED_IN_TABLE = /^\s*(?:\*\*)?Filled in:?(?:\*\*)?\s*\n+(?:\s*\|.*(?:\n|$))+\s*/i;
 
-export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionAnswerData; input?: unknown }) {
+export function AnsweredCard({ answer: savedAnswer, input, solved = false }: { answer: QuestionAnswerData; input?: unknown; solved?: boolean }) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
+	const [asked, setAsked] = useState(false); // the learner opened a held solution
 	if (answer.dismissed) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
@@ -38,6 +45,8 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 	const isQuiz = answer.kind === "quiz";
 	const isExplain = answer.kind === "explain";
 	const isExercise = answer.kind === "exercise";
+	const right = isExplain ? solved : isExercise ? answer.correct === true || answer.gaveUp === true : answer.correct === true;
+	const held = (isQuiz || isExplain || isExercise) && !right && !asked;
 	// The exercise's spec rides the original call; without it (a foreign or
 	// malformed record) the card degrades to the verdict summary.
 	const exParsed = isExercise ? parseExerciseInput(input) : undefined;
@@ -142,6 +151,7 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 							value={answer.response ?? emptyResponse(exWidget.format, exWidget.spec)}
 							onChange={() => {}}
 							review={answer.verdict}
+							marksOnly={held}
 							readOnly
 						/>
 					)}
@@ -154,7 +164,7 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 							.filter(Boolean)
 							.join(" · ")}
 					</div>
-					{exExplanation && (
+					{exExplanation && !held && (
 						<div className="mt-2 rounded-lg bg-muted py-2 text-sm text-muted-foreground" data-testid="exercise-explanation">
 							<span className="font-medium text-foreground">Why: </span>
 							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">
@@ -169,7 +179,7 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 				<div className="flex flex-col gap-1.5 text-sm">
 					{answer.options?.map((opt) => {
 						const sel = selectedIdx.has(opt.index);
-						const key = isQuiz && correctIdx.has(opt.index);
+						const key = isQuiz && correctIdx.has(opt.index) && (sel || !held);
 						return (
 							<div
 								key={opt.index}
@@ -265,7 +275,7 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 			{/* px-3→removed: card p-4 + box px-3 double-inset sat the "Why" label deeper
 			    than the option box edges (owner, round 3). Sides flush with everything
 			    else; py-2 stays for vertical air. */}
-			{isQuiz && answer.explanation && (
+			{isQuiz && answer.explanation && !held && (
 				/* The TUCKED explanation — ALL questions (owner, 2026-10-07): the
 				   verdict shows, the explanation sits behind the Why toggle —
 				   viewable, never center stage, unless Appearance → Start
@@ -290,14 +300,21 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 				</div>
 			)}
 
-			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
-			    — one field, reasoning included — shown on submit; no verdict,
-			    the model's next reply IS the grading. */}
-			{isExplain && answer.committed && (
+			{/* The explain reveal: the committed answer, one field with its
+			    reasoning inside; no verdict, the model's next reply IS the grading. */}
+			{isExplain && answer.committed && !held && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">The answer: </span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
+			)}
+			{held && (
+				<ShowAnswerButton
+					onShow={() => {
+						setAsked(true);
+						setWhyOpen(true);
+					}}
+				/>
 			)}
 		</div>
 		</>

@@ -57,6 +57,26 @@ describe("the collapse law: the teaching prompt says what questionNeedsReveal do
 	});
 });
 
+describe("the held answer: prompts and tool descriptions say what the cards do", () => {
+	const tools = createTeacherTools({ chatId: "chat_x", chatStore: undefined as never, jobStore: undefined as never, spawn: () => {}, libraryRoot: "/nonexistent" });
+
+	it("no description promises the answer on submit", () => {
+		for (const name of ["quiz", "explain"]) {
+			const text = JSON.stringify([tools[name]!.description, tools[name]!.parameters]);
+			assert.doesNotMatch(text, /on submit|whether they got it right or wrong/, name);
+			assert.match(text, /asks for (it|them)/, name);
+		}
+	});
+
+	it("the prompts keep a missed answer with the learner", () => {
+		assert.match(promptText("teacher/20-teaching.md"), /Your reply to a miss never contains the answer/);
+		assert.match(promptText("prober/10-probe-doctrine.md"), /keeps the right answer closed/);
+		for (const rel of ["teacher/28-predictions.md", "teacher/30-question-principles.md", "prober/10-probe-doctrine.md"]) {
+			assert.doesNotMatch(promptText(rel), /committed answer —|restraint is over|explicit (sentence of )?correction/, rel);
+		}
+	});
+});
+
 // ── the canvas section, per role ─────────────────────────────────────────────
 // The canvas fragments are composed for more than one agent, and each agent
 // holds a different set of tools. A fragment must name only what the reader
