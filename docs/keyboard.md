@@ -113,7 +113,7 @@ menu owns ↑/↓/Enter inside the input's own handler:
 
 ## Question dock row machine (Wave B, owner rounds 2026-09-17)
 
-While a question is expanded, the dock owns ↑/↓/Space/Enter/Tab:
+While a question is expanded, the dock owns ↑/↓/Space/1–9/Enter/Tab:
 
 - **↑/↓** walk every answerable row in order — options first, then the
   quiz's "I don't know" / the ask's "Other…" (never both) — **clamped at
@@ -121,6 +121,9 @@ While a question is expanded, the dock owns ↑/↓/Space/Enter/Tab:
   The walked row gets a subtle ring (`bg-accent/40`) and scrollIntoView.
 - **Space** acts on the walked row exactly like a click: multi toggles,
   single displaces; Other also focuses its inline input for typing.
+- **1–9** act on the row at that position on screen, the same way as Space
+  on a walked row, and walk there. Nothing is submitted, a held key acts
+  once, and no numbers are shown on the rows.
 - **Enter** submits once an answer exists (`canSubmit`).
 - **Tab (plain)** toggles focus between the thinking field and the
   answer rows — nothing else (owner round 3). From the thinking side it

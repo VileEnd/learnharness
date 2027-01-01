@@ -43,7 +43,9 @@ import {
 	isProviderKeyRefusal,
 	policyRefusalCopy,
 	firstSourceTextParts,
+	firstTeachingStepByNode,
 	messageAnchorId,
+	sourceTextJumpId,
 	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
@@ -460,9 +462,9 @@ export const TranscriptRow = memo(function TranscriptRow({
 											return <FailedAttempt key={part.id || pi} parts={(part.parts as LhViewPartLike[] | undefined) ?? []} />;
 										case "text": {
 											const sourceId = textPartMessageId(part.id);
-											const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
+											const jumpId = sourceTextJumpId(part, sourceTextParts);
 											return (
-												<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+												<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 													<MessageResponse>{part.text}</MessageResponse>
 												</div>
 											);
@@ -1375,6 +1377,18 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	const planTeachingSteps = useMemo(() => (planOpen ? firstTeachingStepByNode(messages) : null), [planOpen, messages]);
+	const planNodeLink = (nodeId: string) => {
+		const step = planTeachingSteps?.get(nodeId);
+		return step ? { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" } : undefined;
+	};
+	const followPlanNode = (href: string) => {
+		setPlanOpen(false);
+		// Replace, not push: the open plan already holds a history entry
+		// (useBackDismiss), and Back should not have to walk through it.
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.replace(href);
+	};
 
 	// Context values and the row callback are memoised: a fresh object per
 	// render would re-render every consumer (and defeat the TranscriptRow
@@ -2179,7 +2193,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
 				{/* The canvas workspace (PR 2): a session-area overlay like the diagram focus. */}
 				{canvasOpen && canvasTarget !== null && canvasCapable && pending === null && (
 					<CanvasWorkspace

@@ -82,7 +82,8 @@ export function useEnterSubmits(submit: () => void, scope?: RefObject<Element | 
 	useEffect(() => {
 		if (!active) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Enter") return;
+			// Claimed already (the question dock's row walk submits on its own).
+			if (e.key !== "Enter" || e.defaultPrevented) return;
 			if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
 			if (isTypingSurface(e)) return;
 			const target = e.target as HTMLElement | null;

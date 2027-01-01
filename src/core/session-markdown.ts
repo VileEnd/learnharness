@@ -92,6 +92,12 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** What the learner picked: option records carry a label; the oldest records are plain strings. */
+function chosenLabels(answers: unknown): string[] {
+	if (!Array.isArray(answers)) return [];
+	return answers.map((a) => (typeof a === "string" ? a : typeof a?.label === "string" ? a.label : "")).filter(Boolean);
+}
+
 /** One tool result's learner-visible outcome, rendered as body lines. */
 function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
 	const out = result.details as
@@ -99,13 +105,17 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 				questionText: string;
 				correct: boolean;
 				dontKnow: boolean;
+				thinking: string;
 				note: string;
 				text: string;
-				answers: string[];
+				answers: unknown;
 				other: string;
 				dismissed: boolean;
 		  }>
 		| undefined;
+
+	// `note` is the field's old name; records keep whichever they were written with.
+	const thinking = typeof out?.thinking === "string" ? out.thinking : typeof out?.note === "string" ? out.note : "";
 
 	if (
 		result.toolName === "quiz" ||
@@ -123,12 +133,14 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 						: "Recall check"; // explain — the teach free-recall name
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body = [`**Q:** ${question}`];
+		const chosen = chosenLabels(out?.answers);
+		if (chosen.length > 0) body.push(`The learner chose: ${chosen.join(", ")}`);
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
 		else if (out?.correct === true) body.push("The learner answered correctly.");
 		else if (out?.correct === false) body.push("The learner answered incorrectly.");
 		else if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered in his own words: ${out.text.trim()}`);
-		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+		if (thinking) body.push(`*(his thinking: ${thinking})*`);
 		return { heading, body };
 	}
 
@@ -153,7 +165,6 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			);
 			if (v.items.length > 0) body.push(v.items.map((i) => `${i.correct ? "\u2713" : "\u2717"} ${i.id}`).join("  "));
 		}
-		const thinking = typeof ex?.thinking === "string" ? ex.thinking : undefined;
 		if (thinking) body.push(`*(his thinking: ${thinking})*`);
 		return { heading, body };
 	}
@@ -204,13 +215,13 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body = [`**Q:** ${question}`];
 		const chosen = [
-			...(Array.isArray(out?.answers) ? out!.answers! : []),
+			...chosenLabels(out?.answers),
 			...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
 		];
 		if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered: ${out.text.trim()}`);
 		else if (chosen.length > 0) body.push(`The learner chose: ${chosen.join(", ")}`);
 		else if (out?.dismissed === true) body.push("The learner skipped this question.");
-		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+		if (thinking) body.push(`*(his thinking: ${thinking})*`);
 		return { heading: "Question", body };
 	}
 

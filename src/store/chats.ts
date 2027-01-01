@@ -66,6 +66,10 @@ function getChat(id: string): ChatRecord | null {
 	} catch {
 		return null;
 	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+		console.error(`[chat ${id}] expected a JSON object; refusing to read it`);
+		return null;
+	}
 	// Honest refusal (owner ruling 2026-10-10): a record stamped NEWER than
 	// this build (the downgrade scenario) reads as absent, never misparsed —
 	// the next read-modify-write must not rewrite what it doesn't understand.
