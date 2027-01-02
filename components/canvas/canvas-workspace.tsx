@@ -43,13 +43,14 @@ import { isTopModal, useModal } from "@/components/ui/use-modal";
 import type { Viewport } from "@/components/pan-zoom";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
-import { hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingObject, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
+import { hintsFor, isBoardHint, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingObject, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
 import { CanvasEngine, type CanvasTool } from "./canvas-engine";
 import { fitImageSize, objectBox, PALETTE_NAMES, revealView, screenColor } from "./geometry";
 import { CanvasObjectsLayer, uploadAsset } from "./canvas-objects";
 import { TeacherInk, teacherInkBoxes, teacherNoteSides } from "./teacher-ink";
 import type { Side } from "./note-layout.ts";
 import { useDrawingScene, useDrawingScenes } from "./use-drawing-scene";
+import { BrailleSpinner } from "@/components/braille-spinner";
 import { HintStrip, HintsButton } from "./hints";
 import { mergeBoardConflict, pickBoardDraft, pickDraft, readConflict, readLocalDraft, writeLocalDraft, type ServerDraft } from "./draft";
 import { markedSnapshotIds, notesMarksOf, type BoardMarks } from "@/components/notes/board-ink";
@@ -114,6 +115,8 @@ export interface CanvasWorkspaceProps {
 	embedded?: boolean;
 	/** Board: "Check it" with the selected object's id, or null for the whole board. */
 	onCheck?: (selectedId: string | null) => void;
+	/** Board: "Hint" with the selected object's id, or null for where he is stuck. */
+	onAskHint?: (selectedId: string | null) => void;
 	/** Bumped when the server draft changed (the tutor wrote); a board or task canvas GETs and merges it. */
 	boardRefreshKey?: number;
 	/** Hands the host, once on mount, a getter for the current (committed) scene and `snapshot()`: the board as
@@ -143,7 +146,7 @@ function nextZ(scene: DrawingScene): number {
 	return z;
 }
 
-export function CanvasWorkspace({ chatId, callId, question, details, requireThinking = false, onSubmit, onHint, onMinimize, compactionRunning = false, messages = [], turnBusy = false, mode = "task", embedded = false, onCheck, boardRefreshKey = 0, onSceneRef }: CanvasWorkspaceProps) {
+export function CanvasWorkspace({ chatId, callId, question, details, requireThinking = false, onSubmit, onHint, onMinimize, compactionRunning = false, messages = [], turnBusy = false, mode = "task", embedded = false, onCheck, onAskHint, boardRefreshKey = 0, onSceneRef }: CanvasWorkspaceProps) {
 	const free = mode === "free";
 	const board = mode === "board";
 	// A canvas the tutor writes on too (canvas_write): the notes board and the task canvases. Its draft has two
@@ -247,10 +250,14 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	// What the tutor just wrote is brought into view once; while he is working elsewhere the view is his, and a note
 	// offers to show it instead.
 	const lastEditRef = useRef(0);
+	const unseenRef = useRef<readonly DrawingObject[]>([]);
 	const showWritten = (written: readonly DrawingObject[], force = false) => {
 		const engine = engineRef.current;
 		const r = rootRef.current?.getBoundingClientRect();
-		if (!engine || !r?.width || written.length === 0) return;
+		if (!engine || !r || written.length === 0) return;
+		// Not on screen (a phone shows the chat tab): shown when the canvas is.
+		unseenRef.current = r.width > 0 ? [] : written;
+		if (!r.width) return;
 		const next = revealView({ w: r.width, h: r.height }, engine.getView(), written.map(objectBox));
 		if (!next) return;
 		if (force || Date.now() - lastEditRef.current > WORKING_MS) engine.setView(next);
@@ -514,9 +521,15 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				}
 			}
 			setLoaded(true);
+			// What the tutor wrote since he last drew here (a hint that landed while the canvas was closed).
+			const newest = sceneRef.current.objects.reduce<DrawingObject | null>((top, o) => (top && top.z > o.z ? top : o), null);
+			if (shared && newest?.by === "ai") showWrittenRef.current([newest]);
 		})();
+		const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => showWrittenRef.current(unseenRef.current));
+		resized?.observe(root);
 		return () => {
 			cancelled = true;
+			resized?.disconnect();
 			// Minimising/closing flushes the draft (and the mirror) right away.
 			mirrorNowRef.current();
 			void saveNowRef.current();
@@ -672,12 +685,12 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	};
 	useEnterSubmits(() => void submit(), dialogRef, !board && !embedded);
 
-	// ── board: Check it, and the tutor's marks on the live board ──
-	const canCheck = board && loaded && objectCount > 0 && !turnBusy;
-	const check = () => {
-		if (!canCheck) return;
-		onCheck?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
+	// ── board: Hint and Check it, and the tutor's marks on the live board ──
+	const canAsk = board && loaded && objectCount > 0 && !turnBusy;
+	const ask = (send: ((selectedId: string | null) => void) | undefined) => {
+		if (canAsk) send?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
 	};
+	const boardHintBusy = board && turnBusy && isBoardHint((messages as ReadonlyArray<{ role?: string; content?: unknown } | null>).findLast((m) => m?.role === "user")?.content);
 	// The marked snapshots' scenes: a mark counts only while its target is still the object the tutor saw.
 	// Only the snapshots something still marks: an unmarked or all-dismissed one is never downloaded (and nothing
 	// before the board is loaded, whose `dismissed` decides).
@@ -762,8 +775,13 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				)}
 				<span className="ml-auto" />
 				{!free && !board && <HintsButton hints={hints} open={hintsOpen} onToggle={() => setHintsOpen((v) => !v)} />}
+				{board && onAskHint && (
+					<Button type="button" variant="outline" data-testid="board-hint" disabled={!canAsk} onClick={() => ask(onAskHint)} title={selected ? "A hint about the selected object" : "A hint where you are stuck"} className="h-8 rounded-[6px] px-3 text-sm">
+						{boardHintBusy ? <BrailleSpinner label="Getting a hint" /> : <LightbulbIcon className="size-4" />} Hint
+					</Button>
+				)}
 				{board && (
-					<Button type="button" variant="outline" data-testid="board-check" disabled={!canCheck} onClick={check} title={selected ? "Check the selected object" : "Check the board"} className="h-8 rounded-[6px] px-3 text-sm">
+					<Button type="button" variant="outline" data-testid="board-check" disabled={!canAsk} onClick={() => ask(onCheck)} title={selected ? "Check the selected object" : "Check the board"} className="h-8 rounded-[6px] px-3 text-sm">
 						<CheckIcon className="size-4" /> Check it
 					</Button>
 				)}

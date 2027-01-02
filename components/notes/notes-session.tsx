@@ -3,7 +3,7 @@
 /**
  * THE NOTES PAGE (Task 7): a notes session is the board with the chat beside it.
  *
- * - `useNotesBoard`: every send from the page (the composer and Check it) takes the board as the engine holds it
+ * - `useNotesBoard`: every send from the page (the composer, Check it and Hint) takes the board as the engine holds it
  *   at send time (the workspace's `onSceneRef` handle, not the last autosave), uploads it through the workspace's
  *   own Submit path (POST /drawings) and only then posts the message, the snapshot attached as
  *   `{ kind: "drawing", id, board: true }` (core/attachments.ts). An empty board attaches nothing. A failed upload
@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MessageSquareIcon, PanelRightCloseIcon, XIcon } from "lucide-react";
-import type { AttachmentRef, ChatInput, DrawingScene } from "@/src/core";
+import { boardHintText, type AttachmentRef, type ChatInput, type DrawingScene } from "@/src/core";
 import { cn } from "@/lib/utils";
 
 export const NOTES_CHAT_COLLAPSED_KEY = "lh.notes.chatCollapsed";
@@ -94,10 +94,11 @@ export function useNotesBoard(send: (input: ChatInput) => Promise<boolean>) {
 		snapshotRef.current = snapshot;
 	}, []);
 	const onCheck = useCallback((selectedId: string | null) => void sendWithBoard({ text: checkItText(selectedId) }), [sendWithBoard]);
+	const onAskHint = useCallback((selectedId: string | null) => void sendWithBoard({ text: boardHintText(selectedId) }), [sendWithBoard]);
 	const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 	const clearError = useCallback(() => setError(null), []);
 
-	return { sendWithBoard, sending, boardProps: { onSceneRef, onCheck, boardRefreshKey: refreshKey }, refresh, error, clearError };
+	return { sendWithBoard, sending, boardProps: { onSceneRef, onCheck, onAskHint }, refreshKey, refresh, error, clearError };
 }
 
 function subscribeNarrow(onChange: () => void): () => void {

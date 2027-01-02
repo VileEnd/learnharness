@@ -292,6 +292,23 @@ describe("the notes page", () => {
 		await again.unmount();
 	});
 
+	it("Hint sends `Hint, please.` or the selected part, through the same snapshot path", async () => {
+		const srv = fakeServer(scene(text("o1"), text("o2", 300, 0)));
+		const page = await mountChat("notes", srv);
+		await click(page.q("board-hint")!);
+		assert.deepEqual(postsOf(srv), ["POST /api/chats/chat_x/drawings", "POST /api/chat"]);
+		assert.deepEqual(srv.posts[0]!.input, { type: "text", text: "Hint, please.", attachments: [{ kind: "drawing", id: SNAPSHOT_ID, board: true }] });
+		await page.unmount();
+
+		const srv2 = fakeServer(scene(text("o1"), text("o2", 300, 0)));
+		const again = await mountChat("notes", srv2);
+		await act(async () => fire(again.q("canvas-object-o2")!, "pointerdown", ptr(310, 10)));
+		await settle();
+		await click(again.q("board-hint")!);
+		assert.equal(srv2.posts[0]!.input.text, "Hint, please. About the selected part: o2.");
+		await again.unmount();
+	});
+
 	it("one send at a time: Check it pressed twice posts once, and a composer send during the upload is held with its text kept", async () => {
 		const srv = fakeServer(scene(text("o1")));
 		let release!: () => void;

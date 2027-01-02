@@ -550,6 +550,22 @@ describe("a task canvas the tutor writes on", () => {
 		await b.unmount();
 	});
 
+	it("reopened, it shows what the tutor wrote since he last drew, and not once he has drawn after it", async () => {
+		const real = dom.window.HTMLElement.prototype.getBoundingClientRect;
+		dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 }) as DOMRect;
+		const below = { ...aiBlock(), y: 2000, z: 5 } as DrawingObject;
+		const places: Array<string | null> = [];
+		for (const s of [scene(text("o1")), scene(text("o1"), below), scene(text("o1"), below, { ...stroke("s9"), z: 9 } as DrawingObject)]) {
+			fakeServer(s);
+			const b = await mount(task);
+			places.push(placeOf(b));
+			await b.unmount();
+		}
+		dom.window.HTMLElement.prototype.getBoundingClientRect = real;
+		assert.notEqual(places[1], places[0]);
+		assert.equal(places[2], places[0]);
+	});
+
 	it("the drawing pad keeps its rule: another device's newer drawing wins", async (t) => {
 		t.mock.timers.enable({ apis: ["setTimeout"] });
 		const srv = fakeServer(null);

@@ -1639,8 +1639,8 @@ export function Chat({
 		// is declared further down; the handler only runs after render.
 		const idle = () => statusRef.current === "ready" || statusRef.current === "error";
 		if (reconnect && idle()) void syncFromServer(idle);
-		// A board-changed missed while the channel was down: the board refetches too.
-		if (reconnect && notes) notesBoard.refresh();
+		// A board-changed missed while the channel was down: the open canvas refetches too.
+		if (reconnect) notesBoard.refresh();
 	});
 	useEffect(
 		() => () => {
@@ -1721,9 +1721,9 @@ export function Chat({
 		if (localStreamRef.current || turnInFlightRef.current) return;
 		void syncFromServer();
 	});
-	// The AI wrote to this chat's board (canvas_write): the board GETs and merges it.
+	// The tutor wrote on this chat's canvas (canvas_write): the notes board or the open task canvas GETs and merges it.
 	useServerEvent("board-changed", (p) => {
-		if (notes && p.chatId === chatId) notesBoard.refresh();
+		if (p.chatId === chatId) notesBoard.refresh();
 	});
 
 	const onSend = () => {
@@ -1850,6 +1850,7 @@ export function Chat({
 						messages={nativeMessages}
 						turnBusy={busy || compacting || notesBoard.sending}
 						{...notesBoard.boardProps}
+						boardRefreshKey={notesBoard.refreshKey}
 					/>
 				}
 				chat={conversation}
@@ -2213,10 +2214,11 @@ export function Chat({
 							if (canvasTarget.kind === "work") submitWork(canvasTarget.callId, text, drawingId);
 							else submitThinking(text.length > 0 ? text : "Here is my drawing.", undefined, drawingId);
 						}}
-						// The hint is read inside the canvas (hintsFor on the record): the workspace stays open. It
-						// carries the canvas snapshot and the thinking draft, so the tutor marks where the hint points.
+						// The hint is written on the canvas, so the workspace stays open. The request carries the canvas
+						// snapshot and the thinking draft, so the tutor writes where he is stuck.
 						onHint={(drawingId, text) => requestHint(canvasTarget.callId, drawingId, text)}
 						turnBusy={busy}
+						boardRefreshKey={notesBoard.refreshKey}
 						onMinimize={() => setCanvasOpen(false)}
 					/>
 				)}

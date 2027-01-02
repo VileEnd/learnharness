@@ -134,6 +134,14 @@ export type CanvasWriteInput = {
 	}>;
 };
 
+/** The message the notes board's Hint button sends: about where the learner is stuck, or about the selected object. */
+export function boardHintText(selectedId: string | null): string {
+	return selectedId ? `${BOARD_HINT} About the selected part: ${selectedId}.` : BOARD_HINT;
+}
+const BOARD_HINT = "Hint, please.";
+/** Is this user message a board hint request? */
+export const isBoardHint = (content: unknown): boolean => typeof content === "string" && content.startsWith(BOARD_HINT);
+
 /** What a recorded canvas_write call wrote, as markdown (the record keeps raw arguments, healed here as at the tool's
  *  boundary); undefined when it is no valid call. */
 export function canvasWriteText(raw: unknown): string | undefined {

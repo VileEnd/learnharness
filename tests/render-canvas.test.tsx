@@ -22,6 +22,7 @@ import { AnnotateCard } from "../components/artifacts/annotate-card.tsx";
 import { artifactRenderers } from "../components/artifacts/index.ts";
 import { TeacherInk, teacherInkBoxes, teacherNoteSides, wobblePath } from "../components/canvas/teacher-ink.tsx";
 import { canRequestHint, canSubmitWork, CanvasWorkspace } from "../components/canvas/canvas-workspace.tsx";
+import { arrivedHints } from "../components/canvas/hints.tsx";
 import { pickDraft } from "../components/canvas/draft.ts";
 import { tableAddCol, tableAddRow, tableNextCell, tableRemoveCol, tableRemoveRow } from "../components/canvas/object-edit.ts";
 import { isCanvasCapable } from "../components/use-canvas-capable.ts";
@@ -499,11 +500,43 @@ describe("AnnotateCard", () => {
 	});
 });
 
+describe("CanvasWriteCard", () => {
+	const part = (over: object) => ({ type: "tool-canvas_write", state: "output-available", toolCallId: "t1", input: { blocks: [{ type: "markdown", source: "What does the 3 do?" }] }, ...over });
+	const Card = artifactRenderers.canvas_write!;
+	it("is one quiet line that opens to what was written", () => {
+		const html = renderToStaticMarkup(<Card part={part({})} />);
+		assert.match(html, /^<details(?![^>]* open)[^>]*data-testid="canvas-write-card"/);
+		assert.match(html, /Written on your canvas/);
+		assert.match(html, /What does the 3 do\?/);
+	});
+	it("renders nothing for a refused, unfinished or malformed call", () => {
+		for (const over of [{ state: "output-error" }, { state: "input-available" }, { input: { blocks: [] } }]) assert.equal(renderToStaticMarkup(<Card part={part(over)} />), "");
+	});
+});
+
 describe("hints inside the canvas", () => {
 	const reqs = (callId: string, id: string) => ({ id, role: "custom", customType: "hint-request", content: "Hint", display: true, details: { callId }, timestamp: 1 });
 	const reply = (id: string, text: string) => ({ id, role: "assistant", content: [{ type: "text", text }], stopReason: "stop" });
 	const render = (messages: unknown[], turnBusy = false) =>
 		renderToStaticMarkup(<CanvasWorkspace chatId="c1" callId="call_w" question="q" onSubmit={noop} onHint={noop} onMinimize={noop} messages={messages} turnBusy={turnBusy} />);
+
+	const write = (id: string, source: string) => [
+		{ id: `c_${id}`, role: "assistant", content: [{ type: "toolCall", id, name: "canvas_write", arguments: { blocks: [{ type: "markdown", source }] } }], stopReason: "toolUse" },
+		{ id: `t_${id}`, role: "toolResult", toolCallId: id, toolName: "canvas_write", isError: false, content: [] },
+	];
+	it("a hint written on the canvas is read there: no strip, but it counts in the list", () => {
+		const html = render([reqs("call_w", "r1"), reply("a1", "earlier, in text"), reqs("call_w", "r2"), ...write("c1", "on the canvas"), reply("a2", "I wrote beside line 2.")]);
+		assert.ok(!html.includes("canvas-hint-strip"));
+		assert.match(html, /data-testid="canvas-hints-count"[^>]*>2</);
+	});
+	it("the list shows what was written, not the line that points at it", () => {
+		const items = arrivedHints([{ requestId: "r1", text: "nudge" }, { requestId: "r2", text: "I wrote beside line 2.", onCanvas: "on the canvas" }, { requestId: "r3", text: null, onCanvas: "silent" }, { requestId: "r4", text: null }]);
+		assert.deepEqual(items, [{ n: 1, text: "nudge" }, { n: 2, text: "on the canvas" }, { n: 3, text: "silent" }]);
+	});
+	it("while the hint is on its way the strip says so, until it is on the canvas", () => {
+		assert.match(render([reqs("call_w", "r1")], true), /Getting a hint/);
+		assert.ok(!render([reqs("call_w", "r1"), ...write("c1", "on the canvas")], true).includes("canvas-hint-strip"));
+	});
 
 	it("renders nothing without hints", () => {
 		const html = render([]);
