@@ -2,7 +2,7 @@ import type { ChatKind } from "./contracts/chat.ts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { healEncodedArguments } from "./argument-heal.ts";
-import { regionGrid, resolveTargetRect, sceneBoundingBox, tableRows, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
+import { canonicalJson, regionGrid, resolveTargetRect, sceneBoundingBox, tableRows, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
 import { attachmentsOf } from "./attachments.ts";
 
 /** The one persistent board of a learner's notes space. */
@@ -33,7 +33,8 @@ function boardSnapshotsOf(m: unknown): string[] {
 	return attachmentsOf(m).flatMap((ref) => (ref.kind === "drawing" && ref.board === true ? [ref.id] : []));
 }
 
-const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** Same content, whatever order the fields come in (the server stores them in its own). */
+export const sameObject = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => a === b || (a !== undefined && b !== undefined && canonicalJson(a) === canonicalJson(b));
 
 /**
  * The ids `mine` must give up in a merge: an id absent from `base` that both sides created with different content
@@ -53,7 +54,7 @@ export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: Dra
 	}
 	const renames = new Map<string, string>();
 	for (const o of mine.objects) {
-		if (b.has(o.id) || !t.has(o.id) || same(o, t.get(o.id))) continue;
+		if (b.has(o.id) || !t.has(o.id) || sameObject(o, t.get(o.id))) continue;
 		// The old id's prefix stays (the board numbers strokes and shapes `s`, typed objects `o`).
 		const prefix = /^s\d+$/.test(o.id) ? "s" : "o";
 		const id = `${prefix}${++next[prefix]}`;
@@ -80,7 +81,7 @@ export function mergeScenes(base: DrawingScene, mine: DrawingScene, theirs: Draw
 	const t = index(theirs);
 	const out: DrawingObject[] = [];
 	for (const id of new Set([...b.keys(), ...m.keys(), ...t.keys()])) {
-		const mineTouched = !same(b.get(id), m.get(id));
+		const mineTouched = !sameObject(b.get(id), m.get(id));
 		const pick = mineTouched ? m.get(id) : t.get(id);
 		if (pick) out.push(pick);
 	}

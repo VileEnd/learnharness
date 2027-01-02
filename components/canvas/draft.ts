@@ -8,7 +8,7 @@
  * not "the other device wins" but a three-way merge (`mergeBoardConflict`) that is then saved again. A 409 that
  * carries no draft means the stored board is unreadable (corrupt, or from a newer build): never PUT over it.
  */
-import { mergeRenames, mergeScenes, type DrawingScene } from "@/src/core";
+import { mergeRenames, mergeScenes, sameObject, type DrawingScene } from "@/src/core";
 
 export type ServerDraft = { scene: DrawingScene; rev: number };
 /** The local mirror: `rev` is the server revision the scene was based on;
@@ -51,8 +51,8 @@ export function mergeBoardConflict(base: DrawingScene, mine: DrawingScene, serve
 
 function sameScene(a: DrawingScene, b: DrawingScene): boolean {
 	if (a.objects.length !== b.objects.length) return false;
-	const byId = new Map(b.objects.map((o) => [o.id, JSON.stringify(o)]));
-	if (a.objects.some((o) => byId.get(o.id) !== JSON.stringify(o))) return false;
+	const byId = new Map(b.objects.map((o) => [o.id, o]));
+	if (a.objects.some((o) => !sameObject(o, byId.get(o.id)))) return false;
 	return JSON.stringify([...(a.dismissed ?? [])].sort()) === JSON.stringify([...(b.dismissed ?? [])].sort());
 }
 

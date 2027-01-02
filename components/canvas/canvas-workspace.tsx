@@ -186,6 +186,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		}
 		return false;
 	}, [messages, hints]);
+	const hintWrittenRef = useRef(false);
+	hintWrittenRef.current = newestRequestIsLatestInput && hints.at(-1)?.onCanvas !== undefined;
 	// The whole hint turn, not just until its first token: a second tap mid-stream would spend another rung.
 	const hintTurnBusy = turnBusy && newestRequestIsLatestInput;
 	const [hintsOpen, setHintsOpen] = useState(false);
@@ -206,7 +208,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const [saveFailed, setSaveFailed] = useState<"size" | "other" | null>(null);
 	const dirtyRef = useRef(false);
 	const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const savingRef = useRef(false);
+	/** The save on its way, if any; settles once its answer is handled. */
+	const savingRef = useRef<Promise<void> | null>(null);
 	const pendingImageAt = useRef<{ x: number; y: number } | null>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -313,8 +316,14 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const saveNow = useCallback(async (retry = true): Promise<void> => {
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		saveTimer.current = null;
-		if (!dirtyRef.current || savingRef.current || unreadableRef.current) return;
-		savingRef.current = true;
+		if (savingRef.current) {
+			// What he drew since that save started goes up right after it.
+			await savingRef.current;
+			return saveNowRef.current();
+		}
+		if (!dirtyRef.current || unreadableRef.current) return;
+		let settled!: () => void;
+		savingRef.current = new Promise((resolve) => (settled = resolve));
 		const snapshot = sceneRef.current;
 		let again = false;
 		try {
@@ -370,7 +379,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		} catch {
 			/* offline: the next change retries */
 		} finally {
-			savingRef.current = false;
+			savingRef.current = null;
+			settled();
 		}
 		if (again) return saveNowRef.current(false);
 		if (pendingRefreshRef.current) {
@@ -656,6 +666,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		const view = engine?.getView() ?? { zoom: 1, x: 0, y: 0 };
 		if (!engine || !root || revealedRef.current === key) return view.zoom;
 		revealedRef.current = key;
+		// A hint written on the canvas is what he is looking at; ink that came with it stays where it is.
+		if (hintWrittenRef.current) return view.zoom;
 		const r = root.getBoundingClientRect();
 		const viewport = { w: r.width, h: r.height };
 		const first = revealView(viewport, view, boxesAt(view.zoom));

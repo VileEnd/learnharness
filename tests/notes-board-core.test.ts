@@ -116,6 +116,14 @@ test("canvasWriteInputSchema accepts 1 to 6 well-formed blocks and nothing else"
 	assert.equal(ok({ blocks: [{ type: "text", source: 1 }] }), false);
 });
 
+test("the same block is the same whatever order its fields come in (the server writes them in its own)", () => {
+	const local = { id: "o1", z: 1, x: 5, y: 5, type: "text", w: 240, h: 110, source: "x" } as DrawingObject;
+	const stored = { id: "o1", z: 1, type: "text", x: 5, y: 5, w: 240, h: 110, source: "x" } as DrawingObject;
+	// The save went through but its answer was lost: the block is on both sides and in no base.
+	const merged = mergeBoardConflict(scene([]), scene([local]), { scene: scene([stored]), rev: 1 });
+	assert.deepEqual([ids(merged.scene), merged.save], [["o1"], false]);
+});
+
 test("mergeBoardConflict: save only when the merge holds something the server lacks", () => {
 	const o1 = box("o1", 1), o2 = box("o2", 2);
 	const server = (objects: DrawingObject[], dismissed?: string[]) => ({ scene: scene(objects, dismissed), rev: 4 });

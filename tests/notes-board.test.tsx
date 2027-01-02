@@ -517,6 +517,27 @@ describe("a task canvas the tutor writes on", () => {
 	const surface = (b: Awaited<ReturnType<typeof mount>>) => {
 		b.q("canvas-surface")!.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 }) as DOMRect;
 	};
+	it("Hint waits for a save already on its way, then saves what he drew since", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const srv = fakeServer(null);
+		const b = await mount({ ...task, onHint: () => {} });
+		const through = globalThis.fetch;
+		let release!: () => void;
+		const held = new Promise<void>((r) => (release = r));
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === "PUT") await held;
+			return through(input, init);
+		}) as typeof fetch;
+		await draw(b, 10);
+		await autosave(t.mock.timers);
+		await draw(b, 100);
+		await click(b.q("canvas-hint")!);
+		release();
+		await settle(30);
+		assert.deepEqual(srv.puts.map((p) => [p.status, ids(p.scene)]), [[200, ["s1"]], [200, ["s1", "s2"]]]);
+		await b.unmount();
+	});
+
 	/** Where his own text stands on screen: it moves only when the view does. */
 	const placeOf = (b: Awaited<ReturnType<typeof mount>>) => b.q("canvas-object-o1")!.getAttribute("style");
 
@@ -530,6 +551,31 @@ describe("a task canvas the tutor writes on", () => {
 		await b.rerender({ boardRefreshKey: 1 });
 		assert.notEqual(placeOf(b), before);
 		assert.equal(b.q("canvas-notice"), null);
+		await b.unmount();
+	});
+
+	it("the tutor's ink in the same hint does not pull the view away from the block", async () => {
+		const srv = fakeServer(scene(text("o1")));
+		srv.snapshots.drw_h = scene(text("o1"));
+		const b = await mount({ ...task, boardRefreshKey: 0 });
+		surface(b);
+		const far = { ...aiBlock(), y: 2000 } as DrawingObject;
+		srv.scene = scene(text("o1"), far);
+		srv.rev++;
+		await b.rerender({ boardRefreshKey: 1 });
+		const atBlock = placeOf(b);
+		const use = (id: string, name: string, args: unknown) => [
+			{ id: `c_${id}`, role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }], stopReason: "toolUse" },
+			{ id: `t_${id}`, role: "toolResult", toolCallId: id, toolName: name, isError: false, content: [] },
+		];
+		const messages = [
+			{ id: "r1", role: "custom", customType: "hint-request", content: "Hint", display: true, details: { callId: "board", drawingId: "drw_h" }, timestamp: 1 },
+			...use("c1", "canvas_write", { blocks: [{ type: "markdown", source: "From the AI" }] }),
+			...use("a1", "annotate", { drawingId: "drw_h", marks: [{ kind: "circle", target: { object: "o1" } }] }),
+		];
+		await b.rerender({ boardRefreshKey: 1, messages });
+		assert.ok(b.q("canvas-ink"), "the mark is drawn");
+		assert.equal(placeOf(b), atBlock);
 		await b.unmount();
 	});
 

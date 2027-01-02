@@ -22,6 +22,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
+import { POSE_TOOLS } from "../../core/native-messages.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { ClaudeLaunchError, CLAUDE_CODE_NOT_SIGNED_IN_COPY, CLAUDE_CODE_UNREACHABLE_COPY } from "./constants.ts";
 import { ContextWindowProbe } from "./context-window.ts";
@@ -379,6 +380,7 @@ class ClaudeProcess implements LiveProcess {
 	toolCallIds: string[] = [];
 	private stderr = "";
 	private closed = false;
+	private posed = false;
 	private stopping = false;
 	private killTimer: NodeJS.Timeout | undefined;
 	private signal: AbortSignal | undefined;
@@ -399,8 +401,8 @@ class ClaudeProcess implements LiveProcess {
 		private conversation: unknown[],
 	) {}
 
-	get running(): boolean {
-		return !this.stopping && !this.closed;
+	get waitsForLearner(): boolean {
+		return !this.stopping && !this.closed && this.posed;
 	}
 
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
@@ -520,6 +522,7 @@ class ClaudeProcess implements LiveProcess {
 		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
 		this.admitted = pending;
 		this.toolCallIds = pending.map((call) => call.id);
+		this.posed = calls.some((call) => POSE_TOOLS.includes(call.name));
 		this.turn.admit(calls);
 		this.conversation.push(...structuredClone(conversationForReuse([this.turn.getMessage()])));
 		if (this.sessionId) addLiveProcess(this);

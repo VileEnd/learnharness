@@ -645,6 +645,8 @@ export function concludedByDismissalPair(
  *  canvas task is open at a time; submissions are markers, `grade` or a
  *  dismissal closes it. */
 export const WORK_TOOLS = ["work", "sketch"] as const;
+/** Every tool that hands the learner something to do and ends the turn: a question, a canvas task, a practice problem. */
+export const POSE_TOOLS: readonly string[] = [...QUESTION_TOOLS, ...WORK_TOOLS, PRACTICE_PROBLEM_TOOL];
 
 /** The model-facing line naming the task a submission belongs to: `grade`
  *  closes a canvas task only by its exact call id, so every submission

@@ -1,8 +1,8 @@
 export type LiveProcess = {
 	readonly owner: symbol;
 	readonly sessionId: string | undefined;
-	/** The CLI is still running; false for one kept only to hand over its stored failure. */
-	readonly running: boolean;
+	/** Still running, with a question or a task posed: nothing happens until the learner answers. */
+	readonly waitsForLearner: boolean;
 	toolCallIds: string[];
 	kill(): void;
 };
@@ -15,12 +15,8 @@ export const LIVE_PROCESS_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** Test seam (runner.ts's pdfModelOverride idiom). */
 export const liveProcessIdleTimeoutMs = { current: LIVE_PROCESS_IDLE_TIMEOUT_MS };
 
-/** A process held this long waits for the learner, not for a tool that is running (tools take seconds). */
-export const WAITING_AFTER_MS = 5_000;
-export const waitingAfterMs = { current: WAITING_AFTER_MS };
-
 // Each live process mapped to the timer that kills it if pi never calls back, oldest first.
-const liveProcesses = new Map<LiveProcess, { timer: NodeJS.Timeout; since: number }>();
+const liveProcesses = new Map<LiveProcess, NodeJS.Timeout>();
 
 export function addLiveProcess(process: LiveProcess): void {
 	removeLiveProcess(process);
@@ -31,14 +27,14 @@ export function addLiveProcess(process: LiveProcess): void {
 
 	timer.unref();
 
-	liveProcesses.set(process, { timer, since: Date.now() });
+	liveProcesses.set(process, timer);
 }
 
 /** Kills the process that has waited longest for the learner, so another chat can have its runner slot; its own
  *  answer later starts a fresh one with a full replay, as after the idle timeout. False when none is waiting. */
 export function freeWaitingSlot(): boolean {
-	for (const [process, { since }] of liveProcesses) {
-		if (!process.running || Date.now() - since < waitingAfterMs.current) continue;
+	for (const process of liveProcesses.keys()) {
+		if (!process.waitsForLearner) continue;
 		removeLiveProcess(process);
 		process.kill();
 		return true;
@@ -61,7 +57,7 @@ export function getLiveProcess(toolCallIds: string[], owner: symbol, sessionId: 
 }
 
 export function removeLiveProcess(process: LiveProcess): void {
-	clearTimeout(liveProcesses.get(process)?.timer);
+	clearTimeout(liveProcesses.get(process));
 	liveProcesses.delete(process);
 }
 

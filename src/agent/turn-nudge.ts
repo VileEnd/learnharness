@@ -17,13 +17,11 @@ import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { CANVAS_WRITE_TOOL } from "../core/notes-canvas.ts";
-import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	failedOutputCallIds,
 	isInputBoundary,
-	PRACTICE_PROBLEM_TOOL,
+	POSE_TOOLS,
 	sendToUserText,
-	WORK_TOOLS,
 	type LhMarkerMessage,
 	type LhMessage,
 } from "../core/native-messages.ts";
@@ -64,7 +62,6 @@ function sinceInput(messages: readonly LhMessage[]): { boundary: LhMessage | und
 	return { boundary: undefined, since: [...messages] };
 }
 
-const POSE_TOOLS: readonly string[] = [...QUESTION_TOOLS, ...WORK_TOOLS, PRACTICE_PROBLEM_TOOL];
 
 /** Does the turn so far reach him: learner-visible prose (a text block or a
  *  clean send_to_user), or, with `orPose`, a question or task posed? */
