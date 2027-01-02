@@ -131,12 +131,15 @@ export class CanvasEngine {
 	getScene(): DrawingScene {
 		return this.scene;
 	}
-	/** A scene merged in from elsewhere (the board's server draft): the history is kept, every undo and redo entry
-	 *  rebased through `rebase`, so undo still steps back through HIS edits without dropping what was merged in.
+	/** A scene merged in from elsewhere (the server draft): the history is kept, every entry rebased, so undo still
+	 *  steps back through HIS edits without dropping what was merged in. `before` is `next` without what the tutor
+	 *  just wrote: that write becomes the newest undo step, and `rebase(entry, false)` must leave it out of the older
+	 *  entries so undoing further never brings it back. Redo entries hold it (`true`).
 	 *  Like setScene, no onChange (the owner already knows). Never call it mid-gesture (isGesturing). */
-	mergeScene(next: DrawingScene, rebase: (entry: DrawingScene) => DrawingScene): void {
-		this.undoStack = this.undoStack.map(rebase);
-		this.redoStack = this.redoStack.map(rebase);
+	mergeScene(next: DrawingScene, rebase: (entry: DrawingScene, withWrite: boolean) => DrawingScene, before?: DrawingScene): void {
+		this.undoStack = this.undoStack.map((e) => rebase(e, before === undefined));
+		this.redoStack = this.redoStack.map((e) => rebase(e, true));
+		if (before) this.pushUndo(before);
 		this.scene = next;
 		this.dirtyStatic = this.dirtyLive = true;
 		this.schedule();
@@ -214,10 +217,13 @@ export class CanvasEngine {
 	// ---- scene mutation ----
 
 	private commit(next: DrawingScene): void {
-		this.undoStack.push(this.scene);
-		if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+		this.pushUndo(this.scene);
 		this.redoStack = [];
 		this.replace(next);
+	}
+	private pushUndo(entry: DrawingScene): void {
+		this.undoStack.push(entry);
+		if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
 	}
 	private replace(next: DrawingScene): void {
 		this.scene = next;
@@ -349,8 +355,7 @@ export class CanvasEngine {
 			const { before } = this.erasing;
 			this.erasing = null;
 			if (this.scene !== before) {
-				this.undoStack.push(before);
-				if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+				this.pushUndo(before);
 				this.redoStack = [];
 				this.opts.onChange?.(this.scene);
 			}

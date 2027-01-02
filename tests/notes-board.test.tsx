@@ -151,6 +151,14 @@ const click = async (el: Element) => {
 	await settle();
 };
 const ids = (s: DrawingScene) => s.objects.map((o) => o.id).sort();
+/** One pen stroke from (at, at). */
+const draw = async (b: Awaited<ReturnType<typeof mount>>, at: number) => {
+	await act(async () => {
+		fire(b.q("canvas-surface")!, "pointerdown", ptr(at, at));
+		fire(b.q("canvas-surface")!, "pointermove", ptr(at + 30, at + 30));
+		fire(b.q("canvas-surface")!, "pointerup", ptr(at + 30, at + 30));
+	});
+};
 
 describe("board mode", () => {
 	it("has no Submit, Hint or Your thinking; it has Check it", async () => {
@@ -241,24 +249,36 @@ describe("board mode", () => {
 		assert.equal(srv.puts.length, 1, "not even on unmount");
 	});
 
-	it("undo after an AI write takes back his last stroke and keeps the AI block (history rebased, not cleared)", async () => {
+	it("an AI write is one undo step; undoing further never brings it back, redo does (history rebased, not cleared)", async () => {
 		const srv = fakeServer(null);
 		const b = await mount({ boardRefreshKey: 0 });
-		for (const at of [10, 100]) {
-			await act(async () => {
-				fire(b.q("canvas-surface")!, "pointerdown", ptr(at, at));
-				fire(b.q("canvas-surface")!, "pointermove", ptr(at + 30, at + 30));
-				fire(b.q("canvas-surface")!, "pointerup", ptr(at + 30, at + 30));
-			});
-		}
+		for (const at of [10, 100]) await draw(b, at);
 		srv.scene = scene(aiBlock());
 		srv.rev = 1;
 		await b.rerender({ boardRefreshKey: 1 });
 		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1", "s2"]);
+		const steps = [["canvas-undo", ["s1", "s2"]], ["canvas-undo", ["s1"]], ["canvas-redo", ["s1", "s2"]], ["canvas-redo", ["ai_x_0", "s1", "s2"]]] as const;
+		for (const [button, expected] of steps) {
+			await click(b.q(button)!);
+			assert.deepEqual(ids(b.scene()), expected);
+		}
+		await b.unmount();
+	});
+
+	it("an undone AI write stays gone after the save and a later write", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const srv = fakeServer(null);
+		const b = await mount({ boardRefreshKey: 0 });
+		srv.scene = scene(aiBlock());
+		srv.rev = 1;
+		await b.rerender({ boardRefreshKey: 1 });
 		await click(b.q("canvas-undo")!);
-		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
-		await click(b.q("canvas-redo")!);
-		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1", "s2"]);
+		await autosave(t.mock.timers);
+		assert.deepEqual(ids(srv.scene), []);
+		srv.scene = scene(aiBlock("ai_y_0"));
+		srv.rev++;
+		await b.rerender({ boardRefreshKey: 2 });
+		assert.deepEqual(ids(b.scene()), ["ai_y_0"]);
 		await b.unmount();
 	});
 
@@ -452,6 +472,96 @@ const annotate = (callId: string, drawingId: string, marks: unknown[]) => [
 
 const D1 = "drw_000000000001";
 const D2 = "drw_000000000002";
+
+describe("a task canvas the tutor writes on", () => {
+	const task = { mode: "task", question: "Solve it." } as const;
+
+	it("a save that meets the tutor's write keeps his stroke and the block", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const srv = fakeServer(null);
+		const b = await mount(task);
+		await draw(b, 10);
+		srv.scene = scene(aiBlock());
+		srv.rev = 1;
+		await autosave(t.mock.timers);
+		assert.deepEqual(srv.puts.map((p) => p.status), [409, 200]);
+		assert.deepEqual(ids(srv.scene), ["ai_x_0", "s1"]);
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
+		await b.unmount();
+	});
+
+	it("the write arrives while he works, after the stroke in progress, as one undo step", async () => {
+		const srv = fakeServer(null);
+		const b = await mount({ ...task, boardRefreshKey: 0 });
+		await strokeDown(b.q("canvas-surface")!);
+		srv.scene = scene(aiBlock());
+		srv.rev = 1;
+		await b.rerender({ boardRefreshKey: 1 });
+		assert.deepEqual(ids(b.scene()), [], "never mid-stroke");
+		await strokeUp(b.q("canvas-surface")!);
+		assert.deepEqual(ids(b.scene()), ["ai_x_0", "s1"]);
+		await click(b.q("canvas-undo")!);
+		assert.deepEqual(ids(b.scene()), ["s1"]);
+		await b.unmount();
+	});
+
+	it("Hint saves his newest strokes before it asks, so the tutor writes beside them", async () => {
+		const srv = fakeServer(null);
+		const b = await mount({ ...task, onHint: () => {} });
+		await draw(b, 10);
+		await click(b.q("canvas-hint")!);
+		assert.deepEqual(srv.puts.map((p) => [p.status, ids(p.scene)]), [[200, ["s1"]]]);
+		await b.unmount();
+	});
+
+	const surface = (b: Awaited<ReturnType<typeof mount>>) => {
+		b.q("canvas-surface")!.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 }) as DOMRect;
+	};
+	/** Where his own text stands on screen: it moves only when the view does. */
+	const placeOf = (b: Awaited<ReturnType<typeof mount>>) => b.q("canvas-object-o1")!.getAttribute("style");
+
+	it("a block outside the view is brought into view", async () => {
+		const srv = fakeServer(scene(text("o1")));
+		const b = await mount({ ...task, boardRefreshKey: 0 });
+		surface(b);
+		const before = placeOf(b);
+		srv.scene = scene(text("o1"), { ...aiBlock(), y: 2000 } as DrawingObject);
+		srv.rev++;
+		await b.rerender({ boardRefreshKey: 1 });
+		assert.notEqual(placeOf(b), before);
+		assert.equal(b.q("canvas-notice"), null);
+		await b.unmount();
+	});
+
+	it("while he is drawing the view stays his: a note offers to show the block", async () => {
+		const srv = fakeServer(scene(text("o1")));
+		const b = await mount({ ...task, boardRefreshKey: 0 });
+		surface(b);
+		await draw(b, 10);
+		const before = placeOf(b);
+		srv.scene = scene(text("o1"), { ...aiBlock(), y: 2000 } as DrawingObject);
+		srv.rev++;
+		await b.rerender({ boardRefreshKey: 1 });
+		assert.equal(placeOf(b), before);
+		assert.match(b.q("canvas-notice")!.textContent!, /Your tutor wrote on the canvas/);
+		await click(b.q("canvas-notice-show")!);
+		assert.notEqual(placeOf(b), before);
+		assert.equal(b.q("canvas-notice"), null);
+		await b.unmount();
+	});
+
+	it("the drawing pad keeps its rule: another device's newer drawing wins", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const srv = fakeServer(null);
+		const b = await mount({ ...task, mode: "free" });
+		await draw(b, 10);
+		srv.scene = scene(text("o1"));
+		srv.rev = 1;
+		await autosave(t.mock.timers);
+		assert.deepEqual(ids(b.scene()), ["o1"]);
+		await b.unmount();
+	});
+});
 
 describe("notesMarksOf (Review Focus 2)", () => {
 	const snap = scene(text("o1"), text("o2"), text("o9"), stroke("s7"));
