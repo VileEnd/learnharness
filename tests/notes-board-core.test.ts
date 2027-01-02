@@ -110,7 +110,8 @@ test("canvasWriteInputSchema accepts 1 to 6 well-formed blocks and nothing else"
 	assert.equal(ok({}), false);
 	assert.equal(ok({ blocks: [{ type: "image", source: "x" }] }), false);
 	assert.equal(ok({ blocks: [{ ...one, side: "left" }] }), false);
-	assert.equal(ok({ blocks: [{ ...one, near: { cell: "A1" } }] }), false);
+	assert.equal(ok({ blocks: [{ ...one, near: { cell: "A1" } }, { ...one, near: { cells: "B2:D3" } }] }), true);
+	assert.equal(ok({ blocks: [{ ...one, near: { place: "A1" } }] }), false);
 	assert.equal(ok({ blocks: [{ type: "table", cells: ["a"] }] }), false);
 	assert.equal(ok({ blocks: [{ type: "text", source: 1 }] }), false);
 });

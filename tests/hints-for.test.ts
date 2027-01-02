@@ -99,6 +99,25 @@ describe("hintsFor", () => {
 	});
 });
 
+describe("hints written on the canvas", () => {
+	const write = (callId: string, blocks: unknown, isError = false): LhMessage[] => [
+		{ id: `c_${callId}`, role: "assistant", content: [{ type: "toolCall", id: callId, name: "canvas_write", arguments: { blocks } }], stopReason: "toolUse" } as unknown as LhMessage,
+		{ id: `t_${callId}`, role: "toolResult", toolCallId: callId, toolName: "canvas_write", isError, content: [] } as unknown as LhMessage,
+	];
+	it("carry what was written, tables row by row, beside the chat line", () => {
+		const m = [req("w", "r1"), ...write("c1", [{ type: "markdown", source: "What does the 3 do?" }, { type: "table", cells: [["a", "b"], ["1", ""]] }]), say("a1", "I wrote beside your second line.")];
+		assert.deepEqual(hintsFor(m, "w"), [{ requestId: "r1", text: "I wrote beside your second line.", onCanvas: "What does the 3 do?\n\n| a | b |\n| --- | --- |\n| 1 |  |" }]);
+	});
+	it("count without a chat line; formulas stay formulas; blocks sent as a JSON string are read", () => {
+		const m = [req("w", "r1"), ...write("c1", JSON.stringify([{ type: "latex", source: "x^2" }]))];
+		assert.deepEqual(hintsFor(m, "w"), [{ requestId: "r1", text: null, onCanvas: "$$x^2$$" }]);
+	});
+	it("a refused write, or one from a later turn, is not this hint's", () => {
+		const m = [req("w", "r1"), ...write("c1", [{ type: "text", source: "x" }], true), say("a1", "nudge"), newUserMessage("thanks"), ...write("c2", [{ type: "text", source: "later" }])];
+		assert.deepEqual(hintsFor(m, "w"), [{ requestId: "r1", text: "nudge" }]);
+	});
+});
+
 describe("isInputBoundary (the one learner/model-facing input boundary)", () => {
 	it("user messages, model-facing markers and clean question answers are boundaries", () => {
 		assert.equal(isInputBoundary(newUserMessage("hi")), true);

@@ -1,6 +1,8 @@
 import type { ChatKind } from "./contracts/chat.ts";
 import { Type } from "typebox";
-import { regionGrid, resolveTargetRect, sceneBoundingBox, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
+import { Value } from "typebox/value";
+import { healEncodedArguments } from "./argument-heal.ts";
+import { regionGrid, resolveTargetRect, sceneBoundingBox, tableRows, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
 import { attachmentsOf } from "./attachments.ts";
 
 /** The one persistent board of a learner's notes space. */
@@ -89,6 +91,7 @@ export function mergeScenes(base: DrawingScene, mine: DrawingScene, theirs: Draw
 
 // ---- canvas_write: the agent adds blocks to the board, never edits or removes ----
 
+export const CANVAS_WRITE_TOOL = "canvas_write";
 export const MAX_CANVAS_WRITE_BLOCKS = 6;
 const BLOCK_WIDTH = 360;
 const BLOCK_GAP = 32;
@@ -130,6 +133,17 @@ export type CanvasWriteInput = {
 		side?: "right" | "below";
 	}>;
 };
+
+/** What a recorded canvas_write call wrote, as markdown (the record keeps raw arguments, healed here as at the tool's
+ *  boundary); undefined when it is no valid call. */
+export function canvasWriteText(raw: unknown): string | undefined {
+	const value = structuredClone(healEncodedArguments(raw, canvasWriteInputSchema as never));
+	Value.Convert(canvasWriteInputSchema, value);
+	if (!Value.Check(canvasWriteInputSchema, value)) return undefined;
+	return (value as CanvasWriteInput).blocks
+		.map((b) => (b.type === "table" ? tableRows(b.cells ?? []).join("\n") : b.type === "latex" ? `$$${b.source ?? ""}$$` : (b.source ?? "")))
+		.join("\n\n");
+}
 
 const anchorId = (near: AnnotationTarget): string | null => ("object" in near ? near.object : "stroke" in near ? near.stroke : null);
 
