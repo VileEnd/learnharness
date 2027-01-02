@@ -152,3 +152,36 @@ test("height estimate: capped at 640 for text and tables", () => {
 	assert.equal(box(tb!).h, 640);
 	assert.equal(box(placeBlocks(scene(), [{ type: "text", source: "x\n".repeat(21) }], ids)[0]!).h, 22 * 28 + 24, "just under the cap");
 });
+
+test("near grid cells places beside that part of the snapshot, which is how handwriting is anchored", () => {
+	const ink = (id: string, x: number, y: number): DrawingObject => ({ id, z: 1, type: "stroke", brush: "pen", color: "ink", size: 2, points: [[x, y, 1], [x + 40, y + 40, 1]] });
+	// Padded box 0..800 x 0..400: 8 columns and 4 rows of 100.
+	const snapshot = scene(ink("s1", 32, 32), ink("s2", 728, 328));
+	assert.deepEqual(canvasWriteProblems({ blocks: [{ type: "text", source: "x", near: { cells: "A1:B2" } }] }, snapshot, snapshot), []);
+	const [right, below] = placeBlocks(snapshot, [{ type: "text", source: "x", near: { cell: "A1" } }, { type: "text", source: "y", near: { cells: "A1:B2" }, side: "below" }], ids, snapshot);
+	assert.deepEqual([box(right!).x, box(right!).y], [132, 0]);
+	assert.deepEqual([box(below!).x, box(below!).y], [0, 232]);
+});
+
+test("cells are read on the snapshot the tutor saw, not on the canvas as it has grown since", () => {
+	const seen = scene(text("o1", 32, 32, 736, 336));
+	const now = scene(...seen.objects, text("o2", 32, 2000, 736, 336));
+	const [b] = placeBlocks(now, [{ type: "text", source: "x", near: { cell: "H1" } }], ids, seen);
+	assert.deepEqual([box(b!).x, box(b!).y], [832, 0]);
+});
+
+test("an object erased since the snapshot still anchors where it was", () => {
+	const seen = scene(text("o1", 10, 20), text("o2", 500, 20));
+	const now = scene(text("o2", 500, 20));
+	const input: CanvasWriteInput = { blocks: [{ type: "text", source: "x", near: { object: "o1" }, side: "below" }] };
+	assert.deepEqual(canvasWriteProblems(input, now, seen), []);
+	const [b] = placeBlocks(now, input.blocks, ids, seen);
+	assert.deepEqual([box(b!).x, box(b!).y], [10, 102]);
+});
+
+test("problems: a cell outside the grid names the valid ones; cells need a snapshot", () => {
+	const s = scene(text("o1", 32, 32, 736, 336));
+	const input: CanvasWriteInput = { blocks: [{ type: "text", source: "x", near: { cell: "Z9" } }] };
+	assert.deepEqual(canvasWriteProblems(input, s, s), ["block 1: cell Z9 is not in the drawing's grid (A1 to H4, a range is written B2:D3)"]);
+	assert.deepEqual(canvasWriteProblems(input, s), ["block 1: there is no drawing to read cell Z9 on; use an object or a stroke, or leave near out"]);
+});

@@ -644,6 +644,7 @@ export async function handleChatInput(
 		// server-initiated turn run without them; `grade` stays armed whenever a
 		// task is open - tools.ts gradeFor).
 		const canvas = record.settings?.canvas === true && turnOpts.canvasCapable === true;
+		const onBoardChanged = () => emit("board-changed", { chatId });
 		const constructed: TeachingAgent = buildAgent
 			? buildAgent({ ...agentOpts, teaching, canvas })
 			: isNotesKind(record.kind)
@@ -652,7 +653,7 @@ export async function handleChatInput(
 						chatId,
 						chatStore: stores.chatStore,
 						drawingStore: stores.drawingStore,
-						onBoardChanged: () => emit("board-changed", { chatId }),
+						onBoardChanged,
 						libraryRoot: PATHS.okf,
 						libraryBeforeAccess: () => library.ensureFresh(),
 						...(documentToolsEnabled(effective) ? { documents: docIndex } : {}),
@@ -684,6 +685,7 @@ export async function handleChatInput(
 							formats: enabledFormats(effective),
 							canvas,
 							drawingStore: stores.drawingStore,
+							onBoardChanged,
 							// The learner's document library (PR I), behind agent.documentTools.
 							...(documentToolsEnabled(effective) ? { documents: docIndex } : {}),
 						},
@@ -707,6 +709,7 @@ export async function handleChatInput(
 							formats: enabledFormats(effective),
 							canvas,
 							drawingStore: stores.drawingStore,
+							onBoardChanged,
 							...(documentToolsEnabled(effective) ? { documents: docIndex } : {}),
 						},
 						agentOpts,
@@ -729,6 +732,7 @@ export async function handleChatInput(
 							formats: enabledFormats(effective),
 							canvas,
 							drawingStore: stores.drawingStore,
+							onBoardChanged,
 							...(documentToolsEnabled(effective) ? { documents: docIndex } : {}),
 						},
 						agentOpts,

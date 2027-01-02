@@ -900,6 +900,15 @@ export function modelSolutionForConclude(
 	return typeof input?.modelSolution === "string" ? input.modelSolution : undefined;
 }
 
+/** The call id of the canvas the learner can work on right now: the open canvas task, else the active practice
+ *  problem when it was posed with `canvas`. Its draft is that canvas. */
+export function openCanvasTaskId(messages: readonly LhMessage[]): string | null {
+	const work = activeWorkOf(messages);
+	if (work) return work.toolCallId;
+	const problem = activeProblemOf(messages);
+	return problem && (problem.input as { canvas?: unknown } | null)?.canvas === true ? problem.toolCallId : null;
+}
+
 /** The full pose-side fold (owner round 17, 2026-10-06 — observability):
  * EVERYTHING the agent filled into the problem call — mode, target ids,
  * statement, the committed solution — joined onto the conclude part so

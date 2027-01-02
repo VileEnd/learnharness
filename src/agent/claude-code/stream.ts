@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -24,7 +25,7 @@ import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-a
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { ClaudeLaunchError, CLAUDE_CODE_NOT_SIGNED_IN_COPY, CLAUDE_CODE_UNREACHABLE_COPY } from "./constants.ts";
 import { ContextWindowProbe } from "./context-window.ts";
-import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
+import { addLiveProcess, freeWaitingSlot, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import { createToolBridge, MCP_TOOL_PREFIX, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
@@ -398,6 +399,10 @@ class ClaudeProcess implements LiveProcess {
 		private conversation: unknown[],
 	) {}
 
+	get running(): boolean {
+		return !this.stopping && !this.closed;
+	}
+
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
 		this.child.once("close", (code: number | null) => this.handleClose(`claude CLI exited with code ${code}`));
 		// A lost runner reports readable copy as a ClaudeLaunchError; "close" follows and
@@ -605,6 +610,26 @@ function continueLiveProcess(turn: ClaudeTurn, owner: symbol, sessionId: string 
 	return true;
 }
 
+/** How long a turn waits for a runner slot, and how often it asks. */
+const BUSY_RETRY_MS = 250;
+export const busyWaitMs = { current: 10_000 };
+
+/** Runs the CLI; with every slot taken, frees the one that has waited longest for its learner (one per turn) and
+ *  asks again until a slot is free or the wait is over. */
+async function runWhenFree(runClaude: RunClaude, request: ClaudeRunRequest, signal: AbortSignal | undefined): Promise<ClaudeChild | null> {
+	const deadline = Date.now() + busyWaitMs.current;
+	let freed = false;
+	for (;;) {
+		try {
+			return await runClaude(request, { signal });
+		} catch (error) {
+			if (!(error instanceof ClaudeLaunchError) || !error.busy || signal?.aborted || Date.now() >= deadline) throw error;
+			freed ||= freeWaitingSlot();
+			await sleep(BUSY_RETRY_MS);
+		}
+	}
+}
+
 async function startProcess(
 	runClaude: RunClaude,
 	turn: ClaudeTurn,
@@ -637,7 +662,7 @@ async function startProcess(
 			mcp: bridge.mcp,
 			allowedTools: bridge.allowedTools,
 		};
-		child = await runClaude(request, { signal: options?.signal });
+		child = await runWhenFree(runClaude, request, options?.signal);
 	} catch (error) {
 		await removeTurnResources(bridge);
 		throw error;
