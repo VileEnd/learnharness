@@ -274,6 +274,13 @@ function oneLine(s: string): string {
 }
 const cellText = (s: string) => oneLine(s).replace(/\|/g, "\\|");
 
+/** A table's cells as markdown rows, the first one the header. */
+export function tableRows(cells: readonly (readonly string[])[]): string[] {
+	const width = Math.max(1, ...cells.map((r) => r.length));
+	const row = (r: readonly string[]) => `| ${Array.from({ length: width }, (_, i) => cellText(r[i] ?? "")).join(" | ")} |`;
+	return cells.flatMap((r, i) => (i === 0 ? [row(r), `|${" --- |".repeat(width)}`] : [row(r)]));
+}
+
 export const MAX_STROKE_DIGEST_LINES = 40;
 
 type Pt = readonly [number, number, number];
@@ -359,24 +366,20 @@ function strokeDigestLines(scene: DrawingScene, grid: RegionGrid, box: Box): str
 	return lines;
 }
 
-/** One line per typed object (tables add their markdown rows beneath), in id order, then the stroke digest. */
+/** One line per typed object (tables add their markdown rows beneath), in id order, then the stroke digest. An
+ *  object the tutor wrote says so, so the reader never takes it for the learner's work. */
 export function serializeSceneStructuredText(scene: DrawingScene, box: Box): string {
 	const grid = regionGrid(box);
 	const typed = scene.objects.filter(isTypedObject).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)) || a.id.localeCompare(b.id));
 	const lines: string[] = [];
 	for (const o of typed) {
-		const head = `[${o.id} ${o.type} @${spanOf(o, grid, box)}]`;
+		const head = `[${o.id} ${o.type}${o.by === "ai" ? " by the tutor" : ""} @${spanOf(o, grid, box)}]`;
 		if (o.type === "latex") lines.push(`${head} $${oneLine(o.source)}$`);
 		else if (o.type === "image") lines.push(`${head} (image ${o.assetId})`);
 		else if (o.type !== "table") lines.push(`${head} ${oneLine(o.source)}`);
 		else {
 			lines.push(head);
-			const width = Math.max(1, ...o.cells.map((r) => r.length));
-			const row = (r: string[]) => `| ${Array.from({ length: width }, (_, i) => cellText(r[i] ?? "")).join(" | ")} |`;
-			o.cells.forEach((r, i) => {
-				lines.push(row(r));
-				if (i === 0) lines.push(`|${" --- |".repeat(width)}`);
-			});
+			lines.push(...tableRows(o.cells));
 		}
 	}
 	lines.push(...strokeDigestLines(scene, grid, box));

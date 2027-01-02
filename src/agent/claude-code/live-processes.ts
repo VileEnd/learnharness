@@ -1,4 +1,11 @@
-export type LiveProcess = { readonly owner: symbol; readonly sessionId: string | undefined; toolCallIds: string[]; kill(): void };
+export type LiveProcess = {
+	readonly owner: symbol;
+	readonly sessionId: string | undefined;
+	/** Still running, with a question or a task posed: nothing happens until the learner answers. */
+	readonly waitsForLearner: boolean;
+	toolCallIds: string[];
+	kill(): void;
+};
 
 // Tools usually call back within seconds, but a question tool holds its call until the learner
 // answers. Past this, the process is killed and the answer starts a fresh one with a full replay.
@@ -8,7 +15,7 @@ export const LIVE_PROCESS_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** Test seam (runner.ts's pdfModelOverride idiom). */
 export const liveProcessIdleTimeoutMs = { current: LIVE_PROCESS_IDLE_TIMEOUT_MS };
 
-// Each live process mapped to the timer that kills it if pi never calls back.
+// Each live process mapped to the timer that kills it if pi never calls back, oldest first.
 const liveProcesses = new Map<LiveProcess, NodeJS.Timeout>();
 
 export function addLiveProcess(process: LiveProcess): void {
@@ -21,6 +28,18 @@ export function addLiveProcess(process: LiveProcess): void {
 	timer.unref();
 
 	liveProcesses.set(process, timer);
+}
+
+/** Kills the process that has waited longest for the learner, so another chat can have its runner slot; its own
+ *  answer later starts a fresh one with a full replay, as after the idle timeout. False when none is waiting. */
+export function freeWaitingSlot(): boolean {
+	for (const process of liveProcesses.keys()) {
+		if (!process.waitsForLearner) continue;
+		removeLiveProcess(process);
+		process.kill();
+		return true;
+	}
+	return false;
 }
 
 function hasSameIds(ids: string[], otherIds: string[]): boolean {

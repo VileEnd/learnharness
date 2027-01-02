@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newHintRequest, newThinkingMessage, newWorkSubmission, type LhMessage } from "../src/core/native-messages.ts";
-import { hintMarkSteer, markSteer, nextNudge, SILENT_TURN_STEER, unmarkedSubmission } from "../src/agent/turn-nudge.ts";
+import { hintWriteSteer, markSteer, nextNudge, SILENT_TURN_STEER, unmarkedSubmission } from "../src/agent/turn-nudge.ts";
 import { call, result } from "./learner-helpers.ts";
 
 function assistantText(text: string): LhMessage {
@@ -43,10 +43,25 @@ describe("unmarkedSubmission", () => {
 		assert.equal(unmarkedSubmission([newWorkSubmission("w1", "x")]), undefined);
 		assert.equal(unmarkedSubmission([newHintRequest("w1", 1)]), undefined);
 	});
-	it("a hint request carrying his drawing needs a mark on it", () => {
-		assert.equal(unmarkedSubmission([newHintRequest("w1", 1, { drawingId: "drw_h" })]), "drw_h");
-		const markedHint = [newHintRequest("w1", 1, { drawingId: "drw_h" }), call("a1", "annotate", { drawingId: "drw_h", marks: [] }), result("a1", "annotate", null)];
-		assert.equal(unmarkedSubmission(markedHint), undefined);
+	it("a hint request carrying his drawing needs the hint on the canvas; a mark alone is not one", () => {
+		const hint = newHintRequest("w1", 1, { drawingId: "drw_h" });
+		assert.equal(unmarkedSubmission([hint]), "drw_h");
+		assert.equal(unmarkedSubmission([hint, call("a1", "annotate", { drawingId: "drw_h", marks: [] }), result("a1", "annotate", null)]), "drw_h");
+	});
+});
+
+describe("a hint written on the canvas", () => {
+	const hint = newHintRequest("w1", 1, { drawingId: "drw_h" });
+	const wrote = (isError = false) => [hint, call("c1", "canvas_write", { blocks: [] }), result("c1", "canvas_write", null, 2_000, isError)];
+	it("is the whole answer: no mark and no prose asked for", () => {
+		assert.equal(unmarkedSubmission(wrote()), undefined);
+		assert.equal(nextNudge(wrote(), { used: false }), undefined);
+	});
+	it("a refused write is not one", () => {
+		assert.equal(nextNudge(wrote(true), { used: false }), hintWriteSteer(false));
+	});
+	it("does not stand in for the mark on a submission", () => {
+		assert.equal(unmarkedSubmission([sub, ...wrote().slice(1)]), "drw_1");
 	});
 });
 
@@ -66,17 +81,15 @@ describe("nextNudge", () => {
 		assert.match(first!, /mark the drawing; you need not repeat what you said\./);
 		assert.doesNotMatch(first!, /tell him in plain text/);
 	});
-	it("a hint turn with his drawing and no annotate gets the hint mark steer", () => {
-		const hint = newHintRequest("w1", 1, { drawingId: "drw_h" });
-		const first = nextNudge([hint], { used: false });
-		assert.equal(first, "Mark his drawing drw_h where your hint points (a circle or arrow at that spot, its label a short question), then give the hint in plain text.");
-		assert.equal(first, hintMarkSteer("drw_h"));
+	it("a hint turn with his drawing and nothing on it is asked to write the hint there", () => {
+		const first = nextNudge([newHintRequest("w1", 1, { drawingId: "drw_h" })], { used: false });
+		assert.equal(first, hintWriteSteer(false));
+		assert.match(first!, /canvas_write/);
 	});
-	it("a hint turn that already gave the hint in prose is asked only for the mark", () => {
+	it("a hint turn that already gave the hint in prose is not asked to repeat it", () => {
 		const first = nextNudge([newHintRequest("w1", 1, { drawingId: "drw_h" }), assistantText("Look at the sign.")], { used: false });
-		assert.equal(first, hintMarkSteer("drw_h", true));
-		assert.doesNotMatch(first!, /then give the hint/);
-		assert.match(first!, /mark the drawing; you need not repeat what you said\./);
+		assert.equal(first, hintWriteSteer(true));
+		assert.match(first!, /need not repeat/);
 	});
 	it("a hint without a drawing gets no mark steer, only the silent rule", () => {
 		const first = nextNudge([newHintRequest("w1", 1)], { used: false });

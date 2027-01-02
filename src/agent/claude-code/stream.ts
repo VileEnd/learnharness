@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -21,10 +22,11 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
+import { POSE_TOOLS } from "../../core/native-messages.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { ClaudeLaunchError, CLAUDE_CODE_NOT_SIGNED_IN_COPY, CLAUDE_CODE_UNREACHABLE_COPY } from "./constants.ts";
 import { ContextWindowProbe } from "./context-window.ts";
-import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
+import { addLiveProcess, freeWaitingSlot, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import { createToolBridge, MCP_TOOL_PREFIX, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
@@ -378,6 +380,7 @@ class ClaudeProcess implements LiveProcess {
 	toolCallIds: string[] = [];
 	private stderr = "";
 	private closed = false;
+	private posed = false;
 	private stopping = false;
 	private killTimer: NodeJS.Timeout | undefined;
 	private signal: AbortSignal | undefined;
@@ -397,6 +400,10 @@ class ClaudeProcess implements LiveProcess {
 		private readonly configuration: unknown,
 		private conversation: unknown[],
 	) {}
+
+	get waitsForLearner(): boolean {
+		return !this.stopping && !this.closed && this.posed;
+	}
 
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
 		this.child.once("close", (code: number | null) => this.handleClose(`claude CLI exited with code ${code}`));
@@ -515,6 +522,7 @@ class ClaudeProcess implements LiveProcess {
 		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
 		this.admitted = pending;
 		this.toolCallIds = pending.map((call) => call.id);
+		this.posed = calls.some((call) => POSE_TOOLS.includes(call.name));
 		this.turn.admit(calls);
 		this.conversation.push(...structuredClone(conversationForReuse([this.turn.getMessage()])));
 		if (this.sessionId) addLiveProcess(this);
@@ -605,6 +613,26 @@ function continueLiveProcess(turn: ClaudeTurn, owner: symbol, sessionId: string 
 	return true;
 }
 
+/** How long a turn waits for a runner slot, and how often it asks. */
+const BUSY_RETRY_MS = 250;
+export const busyWaitMs = { current: 10_000 };
+
+/** Runs the CLI; with every slot taken, frees the one that has waited longest for its learner (one per turn) and
+ *  asks again until a slot is free or the wait is over. */
+async function runWhenFree(runClaude: RunClaude, request: ClaudeRunRequest, signal: AbortSignal | undefined): Promise<ClaudeChild | null> {
+	const deadline = Date.now() + busyWaitMs.current;
+	let freed = false;
+	for (;;) {
+		try {
+			return await runClaude(request, { signal });
+		} catch (error) {
+			if (!(error instanceof ClaudeLaunchError) || !error.busy || signal?.aborted || Date.now() >= deadline) throw error;
+			freed ||= freeWaitingSlot();
+			await sleep(BUSY_RETRY_MS);
+		}
+	}
+}
+
 async function startProcess(
 	runClaude: RunClaude,
 	turn: ClaudeTurn,
@@ -637,7 +665,7 @@ async function startProcess(
 			mcp: bridge.mcp,
 			allowedTools: bridge.allowedTools,
 		};
-		child = await runClaude(request, { signal: options?.signal });
+		child = await runWhenFree(runClaude, request, options?.signal);
 	} catch (error) {
 		await removeTurnResources(bridge);
 		throw error;

@@ -40,7 +40,7 @@ import { parseCliLine } from "../src/agent/claude-code/cli-events.ts";
 import { ClaudeLaunchError, CLAUDE_CODE_NOT_SIGNED_IN_COPY, CLAUDE_CODE_UNREACHABLE_COPY } from "../src/agent/claude-code/constants.ts";
 import { LIVE_PROCESS_IDLE_TIMEOUT_MS, liveProcessIdleTimeoutMs } from "../src/agent/claude-code/live-processes.ts";
 import { CLAUDE_CODE_MODELS } from "../src/agent/claude-code/provider.ts";
-import { createClaudeCodeStreamFunction, toEffort, type ClaudeRunRequest, type RunClaude } from "../src/agent/claude-code/stream.ts";
+import { busyWaitMs, createClaudeCodeStreamFunction, toEffort, type ClaudeRunRequest, type RunClaude } from "../src/agent/claude-code/stream.ts";
 import { toStreamJsonLine } from "../src/agent/claude-code/transcript.ts";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/claude-code/fake-claude.mjs", import.meta.url));
@@ -50,6 +50,7 @@ const REPLY = JSON.stringify({ fake: "reply" });
 const CLEANUP_TIMEOUT_MS = 2000;
 
 const SESSION_ID = "stream-test-chat";
+const QUIZ_TOOL: Tool = { name: "quiz", description: "Ask", parameters: { type: "object", properties: {} } };
 const READ_TOOL: Tool = { name: "read", description: "Read a file", parameters: { type: "object", properties: {} } };
 const HI: Message = { role: "user", content: "hi", timestamp: 0 };
 
@@ -211,7 +212,7 @@ async function runTurn(
 	messages: Message[],
 	options?: SimpleStreamOptions,
 ): Promise<AssistantMessage> {
-	const context = normalizeContext({ systemPrompt: "You are a tutor.", messages, tools: [READ_TOOL] });
+	const context = normalizeContext({ systemPrompt: "You are a tutor.", messages, tools: [READ_TOOL, QUIZ_TOOL] });
 
 	const done = getLastEvent(await collectEvents(streamFunction(getModel(), context, { sessionId: SESSION_ID, ...options })));
 
@@ -994,6 +995,47 @@ test("a tool result arriving late but before the idle timeout still continues th
 
 	assert.equal(getText(reply), "contents of a");
 	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a full runner frees the slot that has waited longest, and that chat's answer still continues from a replay", async (t) => {
+	const askOld: ToolUse = { id: "toolu_wait_old", name: "quiz", arguments: { question: "old" } };
+	const askNew: ToolUse = { id: "toolu_wait_new", name: "quiz", arguments: { question: "new" } };
+	const old = createFakeRun(t, [...toToolUseMessage([askOld]), callTool(askOld), REPLY]);
+	const recent = createFakeRun(t, [...toToolUseMessage([askNew]), callTool(askNew), REPLY]);
+	const fresh = createFakeRun(t, readFixtureLines("text.jsonl"));
+	const alive = () => [...old.calls, ...recent.calls].filter((call) => call.child.exitCode === null && call.child.signalCode === null).length;
+	const queue = [old, recent];
+	// A runner with two slots.
+	const runClaude: RunClaude = async (request, options) => {
+		if (alive() >= 2) throw new ClaudeLaunchError("Claude Code is busy with another chat. Try again in a moment.", { busy: true });
+		return (queue.shift() ?? fresh).runClaude(request, options);
+	};
+	const streamFunction = createClaudeCodeStreamFunction(runClaude);
+	const oldCall = await runTurn(streamFunction, [HI], { sessionId: "chat-old" });
+	const newCall = await runTurn(streamFunction, [HI], { sessionId: "chat-new" });
+
+	assert.equal(getText(await runTurn(streamFunction, [HI], { sessionId: "chat-third" })), "hello there");
+	await assertCleanedUp(getOnlyCall(old.calls));
+	assert.equal(getOnlyCall(recent.calls).child.exitCode, null, "the chat that waited less keeps its slot");
+
+	assert.equal(getText(await runTurn(streamFunction, [HI, newCall, toToolResult(askNew, "answer to new")], { sessionId: "chat-new" })), "answer to new");
+	assert.equal(getText(await runTurn(streamFunction, [HI, oldCall, toToolResult(askOld, "answer to old")], { sessionId: "chat-old" })), "hello there");
+});
+
+test("a full runner whose chats are all working stops none of them and says it is busy", async (t) => {
+	const waitMs = busyWaitMs.current;
+	busyWaitMs.current = 300;
+	t.after(() => (busyWaitMs.current = waitMs));
+	// A tool is running, however long it takes: the chat is working, not waiting for its learner.
+	const readA: ToolUse = { id: "toolu_working_a", name: "read", arguments: { path: "a" } };
+	const working = createFakeRun(t, [...toToolUseMessage([readA]), callTool(readA), REPLY]);
+	await runTurn(createClaudeCodeStreamFunction(working.runClaude), [HI], { sessionId: "chat-working" });
+	const runClaude: RunClaude = async () => {
+		throw new ClaudeLaunchError("Claude Code is busy with another chat. Try again in a moment.", { busy: true });
+	};
+	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
+	assert.equal(getErrorMessage(events), "Claude Code is busy with another chat. Try again in a moment.");
+	assert.equal(getOnlyCall(working.calls).child.exitCode, null);
 });
 
 test("CLI denial cannot execute a tool in the native Pi loop", async (t) => {

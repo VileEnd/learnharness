@@ -43,13 +43,14 @@ import { isTopModal, useModal } from "@/components/ui/use-modal";
 import type { Viewport } from "@/components/pan-zoom";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
-import { hintsFor, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
+import { hintsFor, isBoardHint, isInputBoundary, latestTaskMarks, mergeScenes, nextObjectId, resolveTargetRect, sceneBoundingBox, type AnnotationMark, type BlockObject, type Box, type DrawingObject, type DrawingScene, type TableObject, type ImageObject } from "@/src/core";
 import { CanvasEngine, type CanvasTool } from "./canvas-engine";
-import { fitImageSize, PALETTE_NAMES, revealView, screenColor } from "./geometry";
+import { fitImageSize, objectBox, PALETTE_NAMES, revealView, screenColor } from "./geometry";
 import { CanvasObjectsLayer, uploadAsset } from "./canvas-objects";
 import { TeacherInk, teacherInkBoxes, teacherNoteSides } from "./teacher-ink";
 import type { Side } from "./note-layout.ts";
 import { useDrawingScene, useDrawingScenes } from "./use-drawing-scene";
+import { BrailleSpinner } from "@/components/braille-spinner";
 import { HintStrip, HintsButton } from "./hints";
 import { mergeBoardConflict, pickBoardDraft, pickDraft, readConflict, readLocalDraft, writeLocalDraft, type ServerDraft } from "./draft";
 import { markedSnapshotIds, notesMarksOf, type BoardMarks } from "@/components/notes/board-ink";
@@ -64,6 +65,8 @@ export const BOARD_NOT_SAVED = "This canvas couldn't be saved. Your changes are 
 export const FREE_DRAWING_CALL_ID = "free-drawing";
 export const EMPTY_SCENE: DrawingScene = { version: 1, objects: [] };
 const SIZES = [2, 4, 8] as const;
+/** He is "working" this long after an edit: the view does not move under his pen. */
+const WORKING_MS = 3_000;
 
 const TOOLS: Array<{ tool: CanvasTool; label: string; Icon: typeof PenLineIcon }> = [
 	{ tool: "select", label: "Select", Icon: MousePointer2Icon },
@@ -112,7 +115,9 @@ export interface CanvasWorkspaceProps {
 	embedded?: boolean;
 	/** Board: "Check it" with the selected object's id, or null for the whole board. */
 	onCheck?: (selectedId: string | null) => void;
-	/** Board: bumped when the server board changed (the AI wrote); the board GETs and merges it. */
+	/** Board: "Hint" with the selected object's id, or null for where he is stuck. */
+	onAskHint?: (selectedId: string | null) => void;
+	/** Bumped when the server draft changed (the tutor wrote); a board or task canvas GETs and merges it. */
 	boardRefreshKey?: number;
 	/** Hands the host, once on mount, a getter for the current (committed) scene and `snapshot()`: the board as
 	 *  the engine holds it now (the board first flushes its pending save), exported and POSTed to /drawings exactly
@@ -141,9 +146,12 @@ function nextZ(scene: DrawingScene): number {
 	return z;
 }
 
-export function CanvasWorkspace({ chatId, callId, question, details, requireThinking = false, onSubmit, onHint, onMinimize, compactionRunning = false, messages = [], turnBusy = false, mode = "task", embedded = false, onCheck, boardRefreshKey = 0, onSceneRef }: CanvasWorkspaceProps) {
+export function CanvasWorkspace({ chatId, callId, question, details, requireThinking = false, onSubmit, onHint, onMinimize, compactionRunning = false, messages = [], turnBusy = false, mode = "task", embedded = false, onCheck, onAskHint, boardRefreshKey = 0, onSceneRef }: CanvasWorkspaceProps) {
 	const free = mode === "free";
 	const board = mode === "board";
+	// A canvas the tutor writes on too (canvas_write): the notes board and the task canvases. Its draft has two
+	// writers, so a newer server draft is merged, never adopted whole. The drawing pad is the learner's alone.
+	const shared = !free;
 	const rootRef = useRef<HTMLDivElement>(null);
 	const engineRef = useRef<CanvasEngine | null>(null);
 	// The mode on screen comes from the appearance provider (Follow system
@@ -157,7 +165,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const [color, setColor] = useState<string>("ink");
 	const [size, setSize] = useState<number>(4);
 	const [selected, setSelected] = useState<string | null>(null);
-	const [notice, setNotice] = useState<string | null>(null);
+	const [notice, setNotice] = useState<{ text: string; show?: readonly DrawingObject[] } | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [showInk, setShowInk] = useState(true);
@@ -178,6 +186,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		}
 		return false;
 	}, [messages, hints]);
+	const hintWrittenRef = useRef(false);
+	hintWrittenRef.current = newestRequestIsLatestInput && hints.at(-1)?.onCanvas !== undefined;
 	// The whole hint turn, not just until its first token: a second tap mid-stream would spend another rung.
 	const hintTurnBusy = turnBusy && newestRequestIsLatestInput;
 	const [hintsOpen, setHintsOpen] = useState(false);
@@ -187,8 +197,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const [thinking, setThinking] = useState("");
 	const thinkingRef = useRef("");
 	const revRef = useRef(0);
-	// Board: the last draft the server and this board shared (the merge base), a server draft waiting for the
-	// stroke in progress to end, a refresh asked for while a save ran, and the unreadable stop.
+	// Shared canvas: the last draft the server and this canvas shared (the merge base), a server draft waiting for
+	// the stroke in progress to end, a refresh asked for while a save ran, and the unreadable stop.
 	const baseRef = useRef<DrawingScene>(EMPTY_SCENE);
 	const pendingServerRef = useRef<ServerDraft | null>(null);
 	const pendingRefreshRef = useRef(false);
@@ -198,7 +208,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const [saveFailed, setSaveFailed] = useState<"size" | "other" | null>(null);
 	const dirtyRef = useRef(false);
 	const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const savingRef = useRef(false);
+	/** The save on its way, if any; settles once its answer is handled. */
+	const savingRef = useRef<Promise<void> | null>(null);
 	const pendingImageAt = useRef<{ x: number; y: number } | null>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -233,13 +244,32 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		!free && !board && !embedded,
 	);
 
-	// The local mirror; the board's also carries the merge base, so unsaved edits survive a newer server board on reopen.
+	// The local mirror; a shared canvas's also carries the merge base, so unsaved edits survive a newer server draft on reopen.
 	const mirror = useCallback(
-		(scene: DrawingScene, rev: number, dirty: boolean) => writeLocalDraft(chatId, callId, { scene, rev, dirty, ...(board ? { base: baseRef.current } : {}) }),
-		[chatId, callId, board],
+		(scene: DrawingScene, rev: number, dirty: boolean) => writeLocalDraft(chatId, callId, { scene, rev, dirty, ...(shared ? { base: baseRef.current } : {}) }),
+		[chatId, callId, shared],
 	);
 
-	// ── board: adopt a newer server draft, merged with the local board; never mid-stroke ──
+	// What the tutor just wrote is brought into view once; while he is working elsewhere the view is his, and a note
+	// offers to show it instead.
+	const lastEditRef = useRef(0);
+	const unseenRef = useRef<readonly DrawingObject[]>([]);
+	const showWritten = (written: readonly DrawingObject[], force = false) => {
+		const engine = engineRef.current;
+		const r = rootRef.current?.getBoundingClientRect();
+		if (!engine || !r || written.length === 0) return;
+		// Not on screen (a phone shows the chat tab): shown when the canvas is.
+		unseenRef.current = r.width > 0 ? [] : written;
+		if (!r.width) return;
+		const next = revealView({ w: r.width, h: r.height }, engine.getView(), written.map(objectBox));
+		if (!next) return;
+		if (force || Date.now() - lastEditRef.current > WORKING_MS) engine.setView(next);
+		else setNotice({ text: "Your tutor wrote on the canvas", show: written });
+	};
+	const showWrittenRef = useRef(showWritten);
+	showWrittenRef.current = showWritten;
+
+	// ── shared canvas: adopt a newer server draft, merged with the local one; never mid-stroke ──
 	const adoptServer = useCallback((): boolean => {
 		const server = pendingServerRef.current;
 		if (!server || engineRef.current?.isGesturing()) return false;
@@ -249,11 +279,20 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		baseRef.current = server.scene;
 		revRef.current = merged.rev;
 		sceneRef.current = merged.scene;
-		// The history stays: each undo/redo entry is rebased onto the server board, so undo takes back his last
-		// edit and keeps what the AI wrote. The same renames as the merge (ids both sides created), so an undo of a
-		// renamed stroke takes back the renamed one.
-		engineRef.current?.mergeScene(merged.scene, (entry) => mergeScenes(base, entry, server.scene, merged.renames));
+		// The history stays: each undo/redo entry is rebased onto the server draft (the same renames as the merge,
+		// so an undo of a renamed stroke takes back the renamed one), and what the tutor just wrote is a step of its own.
+		const known = new Set(base.objects.map((o) => o.id));
+		const written = server.scene.objects.filter((o) => o.by === "ai" && !known.has(o.id));
+		const writtenIds = new Set(written.map((o) => o.id));
+		const without = (s: DrawingScene): DrawingScene => ({ ...s, objects: s.objects.filter((o) => !writtenIds.has(o.id)) });
+		const older = without(server.scene);
+		engineRef.current?.mergeScene(
+			merged.scene,
+			(entry, withWrite) => mergeScenes(base, entry, withWrite ? server.scene : older, merged.renames),
+			written.length > 0 ? without(merged.scene) : undefined,
+		);
 		setScene(merged.scene);
+		showWrittenRef.current(written);
 		dirtyRef.current = merged.save;
 		mirror(merged.scene, merged.rev, merged.save);
 		return merged.save;
@@ -277,8 +316,14 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	const saveNow = useCallback(async (retry = true): Promise<void> => {
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		saveTimer.current = null;
-		if (!dirtyRef.current || savingRef.current || unreadableRef.current) return;
-		savingRef.current = true;
+		if (savingRef.current) {
+			// What he drew since that save started goes up right after it.
+			await savingRef.current;
+			return saveNowRef.current();
+		}
+		if (!dirtyRef.current || unreadableRef.current) return;
+		let settled!: () => void;
+		savingRef.current = new Promise((resolve) => (settled = resolve));
 		const snapshot = sceneRef.current;
 		let again = false;
 		try {
@@ -300,8 +345,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				}
 			} else if (res.status === 409) {
 				const cur = readConflict(await res.json().catch(() => null));
-				if (board) {
-					// The board: the AI (or another device) wrote first. Merge and save again, once; no draft at all
+				if (shared) {
+					// The tutor (or another device) wrote first. Merge and save again, once; no draft at all
 					// means the stored board is unreadable, so stop for good and never PUT over it.
 					if (cur === "unreadable") {
 						unreadableRef.current = true;
@@ -322,7 +367,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 					engineRef.current?.setScene(cur.scene);
 					setScene(cur.scene);
 					mirror(cur.scene, cur.rev, false);
-					setNotice("Updated from your other device");
+					setNotice({ text: "Updated from your other device" });
 				}
 			} else if (board) {
 				// A refused save (not a conflict) is never silent on the board: over the caps (a 413, or the scene
@@ -334,14 +379,15 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		} catch {
 			/* offline: the next change retries */
 		} finally {
-			savingRef.current = false;
+			savingRef.current = null;
+			settled();
 		}
 		if (again) return saveNowRef.current(false);
 		if (pendingRefreshRef.current) {
 			pendingRefreshRef.current = false;
 			void refreshRef.current();
 		}
-	}, [chatId, callId, board, adoptServer, scheduleSave, mirror]);
+	}, [chatId, callId, board, shared, adoptServer, scheduleSave, mirror]);
 	const saveNowRef = useRef(saveNow);
 	saveNowRef.current = saveNow;
 
@@ -350,6 +396,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			sceneRef.current = next;
 			setScene(next);
 			dirtyRef.current = true;
+			lastEditRef.current = Date.now();
 			// A task or free canvas mirrors every commit (it is small, and offline it is the only copy). The board
 			// mirrors with its autosave instead (R12: a big board serialised per stroke costs too much); an
 			// unreadable board never saves, so it still mirrors on that debounce.
@@ -359,9 +406,9 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		[board, mirror, scheduleSave],
 	);
 
-	// ── board: the server board changed (boardRefreshKey): GET it and merge ──
+	// ── shared canvas: the server draft changed (boardRefreshKey): GET it and merge ──
 	const refresh = useCallback(async () => {
-		if (!board || unreadableRef.current) return;
+		if (!shared || unreadableRef.current) return;
 		if (savingRef.current) {
 			pendingRefreshRef.current = true;
 			return;
@@ -380,7 +427,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		}
 		pendingServerRef.current = server;
 		if (adoptServer()) scheduleSave();
-	}, [board, chatId, callId, adoptServer, scheduleSave]);
+	}, [shared, chatId, callId, adoptServer, scheduleSave]);
 	const refreshRef = useRef(refresh);
 	refreshRef.current = refresh;
 	const seenRefreshKey = useRef(boardRefreshKey);
@@ -391,17 +438,17 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	}, [boardRefreshKey]);
 	// A server draft that arrived mid-stroke lands when the gesture ends (after the stroke's own commit).
 	const onGestureEnd = () => {
-		if (board && pendingServerRef.current && adoptServer()) scheduleSave();
+		if (pendingServerRef.current && adoptServer()) scheduleSave();
 	};
 	const onGestureEndRef = useRef(onGestureEnd);
 	onGestureEndRef.current = onGestureEnd;
-	// On the way out, unsaved board edits go up now. A phone switching apps fires no pagehide, only
+	// On the way out, unsaved edits go up now. A phone switching apps fires no pagehide, only
 	// visibilitychange → hidden; the page still runs then, so that is a normal save (its answer still lands). On
 	// pagehide (the tab closing) the page is gone before any answer: a keepalive request outlives it, but browsers
 	// refuse keepalive bodies over 64 KiB, so a bigger board is sent as a plain request (best effort). The mirror,
 	// written first, and its merge base cover a send that fails. Coming back (visible) catches up with the server.
 	useEffect(() => {
-		if (!board) return;
+		if (!shared) return;
 		const onVisibility = () => {
 			if (document.visibilityState === "hidden") {
 				mirrorNowRef.current();
@@ -427,7 +474,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			document.removeEventListener("visibilitychange", onVisibility);
 			window.removeEventListener("pagehide", onPageHide);
 		};
-	}, [board, chatId, callId]);
+	}, [shared, chatId, callId]);
 	// uploadSnapshot is declared below (it reads the engine); the host's handle reads it through this ref.
 	const uploadSnapshotRef = useRef<() => Promise<string | undefined>>(async () => undefined);
 	useEffect(() => {
@@ -467,8 +514,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 			}
 			if (cancelled) return;
 			const local = readLocalDraft(chatId, callId);
-			// The board merges unsaved local edits onto a server board that moved on while it was closed.
-			const picked = board ? pickBoardDraft(server, local) : pickDraft(server, local);
+			// A shared canvas merges unsaved local edits onto a server draft that moved on while it was closed.
+			const picked = shared ? pickBoardDraft(server, local) : pickDraft(server, local);
 			if (server) baseRef.current = server.scene;
 			if (picked && "base" in picked) baseRef.current = picked.base;
 			if (picked) {
@@ -484,9 +531,15 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				}
 			}
 			setLoaded(true);
+			// What the tutor wrote since he last drew here (a hint that landed while the canvas was closed).
+			const newest = sceneRef.current.objects.reduce<DrawingObject | null>((top, o) => (top && top.z > o.z ? top : o), null);
+			if (shared && newest?.by === "ai") showWrittenRef.current([newest]);
 		})();
+		const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => showWrittenRef.current(unseenRef.current));
+		resized?.observe(root);
 		return () => {
 			cancelled = true;
+			resized?.disconnect();
 			// Minimising/closing flushes the draft (and the mirror) right away.
 			mirrorNowRef.current();
 			void saveNowRef.current();
@@ -613,6 +666,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		const view = engine?.getView() ?? { zoom: 1, x: 0, y: 0 };
 		if (!engine || !root || revealedRef.current === key) return view.zoom;
 		revealedRef.current = key;
+		// A hint written on the canvas is what he is looking at; ink that came with it stays where it is.
+		if (hintWrittenRef.current) return view.zoom;
 		const r = root.getBoundingClientRect();
 		const viewport = { w: r.width, h: r.height };
 		const first = revealView(viewport, view, boxesAt(view.zoom));
@@ -630,6 +685,8 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 		setError(null);
 		try {
 			const text = thinkingRef.current.trim();
+			// His newest strokes are saved first, so the tutor writes beside them and not over them.
+			await saveNowRef.current();
 			const drawingId = await uploadSnapshot();
 			onHint(drawingId, text.length > 0 ? text : undefined);
 		} catch (e) {
@@ -640,12 +697,12 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 	};
 	useEnterSubmits(() => void submit(), dialogRef, !board && !embedded);
 
-	// ── board: Check it, and the tutor's marks on the live board ──
-	const canCheck = board && loaded && objectCount > 0 && !turnBusy;
-	const check = () => {
-		if (!canCheck) return;
-		onCheck?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
+	// ── board: Hint and Check it, and the tutor's marks on the live board ──
+	const canAsk = board && loaded && objectCount > 0 && !turnBusy;
+	const ask = (send: ((selectedId: string | null) => void) | undefined) => {
+		if (canAsk) send?.(selected && scene.objects.some((o) => o.id === selected) ? selected : null);
 	};
+	const boardHintBusy = board && turnBusy && isBoardHint((messages as ReadonlyArray<{ role?: string; content?: unknown } | null>).findLast((m) => m?.role === "user")?.content);
 	// The marked snapshots' scenes: a mark counts only while its target is still the object the tutor saw.
 	// Only the snapshots something still marks: an unmarked or all-dismissed one is never downloaded (and nothing
 	// before the board is loaded, whose `dismissed` decides).
@@ -730,8 +787,13 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				)}
 				<span className="ml-auto" />
 				{!free && !board && <HintsButton hints={hints} open={hintsOpen} onToggle={() => setHintsOpen((v) => !v)} />}
+				{board && onAskHint && (
+					<Button type="button" variant="outline" data-testid="board-hint" disabled={!canAsk} onClick={() => ask(onAskHint)} title={selected ? "A hint about the selected object" : "A hint where you are stuck"} className="h-8 rounded-[6px] px-3 text-sm">
+						{boardHintBusy ? <BrailleSpinner label="Getting a hint" /> : <LightbulbIcon className="size-4" />} Hint
+					</Button>
+				)}
 				{board && (
-					<Button type="button" variant="outline" data-testid="board-check" disabled={!canCheck} onClick={check} title={selected ? "Check the selected object" : "Check the board"} className="h-8 rounded-[6px] px-3 text-sm">
+					<Button type="button" variant="outline" data-testid="board-check" disabled={!canAsk} onClick={() => ask(onCheck)} title={selected ? "Check the selected object" : "Check the board"} className="h-8 rounded-[6px] px-3 text-sm">
 						<CheckIcon className="size-4" /> Check it
 					</Button>
 				)}
@@ -740,7 +802,7 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				</button>}
 			</div>
 
-			{board && (unreadable || saveFailed || error) && (
+			{(unreadable || (board && (saveFailed || error))) && (
 				<p role="alert" data-testid="board-alert" className="mb-2 shrink-0 rounded-md border border-destructive/40 px-3 py-1.5 text-sm text-destructive">
 					{unreadable ? "This canvas couldn't be read." : saveFailed === "size" ? BOARD_TOO_BIG : saveFailed ? BOARD_NOT_SAVED : error}
 				</p>
@@ -760,7 +822,12 @@ export function CanvasWorkspace({ chatId, callId, question, details, requireThin
 				{board && showInk && boardMarks.length > 0 && <BoardInk marks={boardMarks} view={view} theme={theme} onDismiss={dismissMarks} />}
 				{notice && (
 					<div role="status" data-testid="canvas-notice" className="absolute left-1/2 top-2 -translate-x-1/2 rounded-full border bg-popover px-3 py-1 text-xs shadow">
-						{notice}
+						{notice.text}
+						{notice.show && (
+							<button type="button" data-testid="canvas-notice-show" onClick={() => { showWritten(notice.show!, true); setNotice(null); }} className="ml-2 font-medium text-primary hover:underline">
+								Show
+							</button>
+						)}
 						<button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">
 							×
 						</button>

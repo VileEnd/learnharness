@@ -50,7 +50,7 @@ export interface ServerEvents {
 	 *  the chat; the client mirrors it by disabling the composer/dock
 	 *  submit. */
 	"compaction-changed": { chatId: string; running: boolean };
-	/** The AI wrote to a notes board (canvas_write); open views refetch the board. */
+	/** The AI wrote on a canvas (canvas_write): the notes board or the open canvas task; open views refetch it. */
 	"board-changed": { chatId: string };
 }
 

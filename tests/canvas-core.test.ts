@@ -163,3 +163,18 @@ test("over the cap the digest keeps the LONGEST strokes (a late redrawn curve be
 	assert.match(rows[39] as string, /^\[s44 blue stroke, vertical line /);
 	assert.match(rows[0] as string, /^\[s1 /, "the kept strokes stay in id order");
 });
+
+test("the structured text says which objects the tutor wrote, so his work is never mixed up with it", () => {
+	const scene: DrawingScene = {
+		version: 1,
+		objects: [
+			{ id: "o1", z: 1, type: "text", x: 0, y: 0, w: 100, h: 100, source: "3x = 12" },
+			{ id: "ai_abc_0", z: 2, by: "ai", type: "markdown", x: 200, y: 0, w: 100, h: 100, source: "What does the 3 do?" },
+			{ id: "ai_abc_1", z: 3, by: "ai", type: "table", x: 400, y: 0, w: 100, h: 100, cells: [["a"]] },
+		],
+	};
+	const text = serializeSceneStructuredText(scene, { x: 0, y: 0, w: 800, h: 800 });
+	assert.match(text, /^\[o1 text @A1\] 3x = 12$/m);
+	assert.match(text, /^\[ai_abc_0 markdown by the tutor @C1\] What does the 3 do\?$/m);
+	assert.match(text, /^\[ai_abc_1 table by the tutor @E1\]$/m);
+});

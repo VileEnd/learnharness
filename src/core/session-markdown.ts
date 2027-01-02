@@ -20,6 +20,7 @@
  * learning evidence); custom markers are invisible, same as the view.
  */
 
+import { CANVAS_WRITE_TOOL, canvasWriteText } from "./notes-canvas.ts";
 import { citationsToReadableText, type CitationCheck } from "./citations.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
@@ -209,6 +210,11 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const input = parseAnnotateInput(ctx.calls.get(result.toolCallId)?.args);
 		const lines = (input?.marks ?? []).map((m) => `- ${m.kind} ${annotationMarkPlace(m)}${m.label?.trim() ? `: ${m.label.trim()}` : ""}`);
 		return { heading: "Marked up", body: lines.length > 0 ? [lines.join("\n")] : ["*annotations delivered*"] };
+	}
+
+	// CANVAS_WRITE: what the tutor wrote on the canvas, from the call's arguments.
+	if (ctx !== undefined && result.toolName === CANVAS_WRITE_TOOL) {
+		return { heading: "Written on the canvas", body: [canvasWriteText(ctx.calls.get(result.toolCallId)?.args) ?? "*written*"] };
 	}
 
 	if (result.toolName === "ask_user_question") {

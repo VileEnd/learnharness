@@ -2,10 +2,11 @@
 
 /**
  * HINTS INSIDE THE CANVAS: the replies to this task's hint requests, derived from the record (hintsFor), so
- * the learner reads and re-reads them without leaving the workspace. HintStrip shows the newest one above
- * "Your thinking" (collapsible, height-capped so the drawing surface keeps its room); HintsButton is the
- * toolbar's "i" with a count badge and a panel listing every hint of the task in order. Nothing renders
- * while the task has had no hint request.
+ * the learner reads and re-reads them without leaving the workspace. A hint is normally written on the canvas
+ * (canvas_write) and read there; HintStrip shows that one is on its way, and the newest one above "Your
+ * thinking" when it came as text (collapsible, height-capped so the drawing surface keeps its room).
+ * HintsButton is the toolbar's "i" with a count badge and a panel listing every hint of the task in order,
+ * the written ones too. Nothing renders while the task has had no hint request.
  */
 
 import { useState } from "react";
@@ -18,23 +19,29 @@ import { cn } from "@/lib/utils";
 export interface HintItem {
 	requestId: string;
 	text: string | null;
+	/** What the reply wrote on the canvas; its `text` then only says where that is. */
+	onCanvas?: string;
 }
 
 /** The hints that have arrived (numbered by request order, so "Hint 2" stays Hint 2). */
 export function arrivedHints(hints: readonly HintItem[]): { n: number; text: string }[] {
-	return hints.flatMap((h, i) => (h.text !== null ? [{ n: i + 1, text: h.text }] : []));
+	return hints.flatMap((h, i) => {
+		const text = h.onCanvas ?? h.text;
+		return text !== null ? [{ n: i + 1, text }] : [];
+	});
 }
 
-/** A hint is pending while the newest request has no text yet and a turn is still running. */
+/** A hint is pending while the newest request has neither text nor a block on the canvas and a turn is still running. */
 export function hintPending(hints: readonly HintItem[], turnBusy: boolean): boolean {
-	return turnBusy && hints.length > 0 && hints[hints.length - 1]!.text === null;
+	const newest = hints[hints.length - 1];
+	return turnBusy && newest !== undefined && newest.text === null && newest.onCanvas === undefined;
 }
 
 export function HintStrip({ hints, turnBusy }: { hints: readonly HintItem[]; turnBusy: boolean }) {
 	const [open, setOpen] = useState(true);
 	const arrived = arrivedHints(hints);
 	const pending = hintPending(hints, turnBusy);
-	if (arrived.length === 0 && !pending) return null;
+	if (!pending && (arrived.length === 0 || hints[hints.length - 1]!.onCanvas !== undefined)) return null;
 	const newest = arrived[arrived.length - 1];
 	const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
 	return (

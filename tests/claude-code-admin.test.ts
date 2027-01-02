@@ -224,7 +224,7 @@ test("turning the toggle off kills held claude-code processes", () => {
 	policy.setClaudeCodeEnabled(true);
 	piModels();
 	let kills = 0;
-	addLiveProcess({ owner: Symbol("test"), sessionId: "c", toolCallIds: ["t1"], kill: () => { kills++; } });
+	addLiveProcess({ owner: Symbol("test"), sessionId: "c", waitsForLearner: false, toolCallIds: ["t1"], kill: () => { kills++; } });
 	policy.setClaudeCodeEnabled(false);
 	piModels();
 	assert.equal(kills, 1);
@@ -343,7 +343,7 @@ test("background runs on Claude Code go one at a time and let go of their proces
 		level: "off",
 		streamFn: (model, context, options) => {
 			most = Math.max(most, ++held);
-			addLiveProcess({ owner: Symbol("test"), sessionId: options?.sessionId, toolCallIds: ["c"], kill: () => { held--; } });
+			addLiveProcess({ owner: Symbol("test"), sessionId: options?.sessionId, waitsForLearner: false, toolCallIds: ["c"], kill: () => { held--; } });
 			return core.streamSimple(model, context, options);
 		},
 	} as PiEngine;

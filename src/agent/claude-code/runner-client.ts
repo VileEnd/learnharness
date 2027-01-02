@@ -170,7 +170,7 @@ function refusal(frame: Frame): Error {
 	const error = String(frame.error);
 	const message = typeof frame.message === "string" ? frame.message : "";
 	const copy = REFUSAL_COPY[error];
-	if (copy) return new ClaudeLaunchError(copy);
+	if (copy) return new ClaudeLaunchError(copy, { busy: error === "busy" });
 	// The runner's spawn_failed reason is readable (CLI missing, version unreadable, spawn error).
 	if (error === "spawn_failed" && message) return new ClaudeLaunchError(message.replace(/\.?$/, "."));
 	return new Error(`claude runner refused the run (${error}${message ? `: ${message}` : ""})`);

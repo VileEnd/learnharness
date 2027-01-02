@@ -1,6 +1,8 @@
 import type { ChatKind } from "./contracts/chat.ts";
 import { Type } from "typebox";
-import { sceneBoundingBox, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
+import { Value } from "typebox/value";
+import { healEncodedArguments } from "./argument-heal.ts";
+import { canonicalJson, regionGrid, resolveTargetRect, sceneBoundingBox, tableRows, type AnnotationTarget, type Box, type DrawingObject, type DrawingScene } from "./canvas-core.ts";
 import { attachmentsOf } from "./attachments.ts";
 
 /** The one persistent board of a learner's notes space. */
@@ -18,16 +20,21 @@ export function writesGraph(kind: ChatKind | undefined): boolean {
 /** The board snapshots of a notes record (the drawings a send took of the board, `board: true` on a user
  *  message's attachment), oldest first, deduplicated. A free drawing the learner attached is never one. */
 export function boardSnapshotIdsOfRecord(messages: readonly unknown[]): string[] {
-	const ids: string[] = [];
-	for (const m of messages) {
-		const role = (m as { role?: string } | null)?.role;
-		if (role !== "user") continue;
-		for (const ref of attachmentsOf(m)) if (ref.kind === "drawing" && ref.board === true && !ids.includes(ref.id)) ids.push(ref.id);
-	}
-	return ids;
+	return [...new Set(messages.flatMap(boardSnapshotsOf))];
 }
 
-const same = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** The board snapshot sent last (an unchanged or restored board repeats an earlier id). */
+export function newestBoardSnapshotId(messages: readonly unknown[]): string | undefined {
+	return messages.flatMap(boardSnapshotsOf).at(-1);
+}
+
+function boardSnapshotsOf(m: unknown): string[] {
+	if ((m as { role?: string } | null)?.role !== "user") return [];
+	return attachmentsOf(m).flatMap((ref) => (ref.kind === "drawing" && ref.board === true ? [ref.id] : []));
+}
+
+/** Same content, whatever order the fields come in (the server stores them in its own). */
+export const sameObject = (a: DrawingObject | undefined, b: DrawingObject | undefined): boolean => a === b || (a !== undefined && b !== undefined && canonicalJson(a) === canonicalJson(b));
 
 /**
  * The ids `mine` must give up in a merge: an id absent from `base` that both sides created with different content
@@ -47,7 +54,7 @@ export function mergeRenames(base: DrawingScene, mine: DrawingScene, theirs: Dra
 	}
 	const renames = new Map<string, string>();
 	for (const o of mine.objects) {
-		if (b.has(o.id) || !t.has(o.id) || same(o, t.get(o.id))) continue;
+		if (b.has(o.id) || !t.has(o.id) || sameObject(o, t.get(o.id))) continue;
 		// The old id's prefix stays (the board numbers strokes and shapes `s`, typed objects `o`).
 		const prefix = /^s\d+$/.test(o.id) ? "s" : "o";
 		const id = `${prefix}${++next[prefix]}`;
@@ -74,7 +81,7 @@ export function mergeScenes(base: DrawingScene, mine: DrawingScene, theirs: Draw
 	const t = index(theirs);
 	const out: DrawingObject[] = [];
 	for (const id of new Set([...b.keys(), ...m.keys(), ...t.keys()])) {
-		const mineTouched = !same(b.get(id), m.get(id));
+		const mineTouched = !sameObject(b.get(id), m.get(id));
 		const pick = mineTouched ? m.get(id) : t.get(id);
 		if (pick) out.push(pick);
 	}
@@ -85,6 +92,7 @@ export function mergeScenes(base: DrawingScene, mine: DrawingScene, theirs: Draw
 
 // ---- canvas_write: the agent adds blocks to the board, never edits or removes ----
 
+export const CANVAS_WRITE_TOOL = "canvas_write";
 export const MAX_CANVAS_WRITE_BLOCKS = 6;
 const BLOCK_WIDTH = 360;
 const BLOCK_GAP = 32;
@@ -106,7 +114,11 @@ export const canvasWriteInputSchema = Type.Object({
 			type: Type.Union([Type.Literal("text"), Type.Literal("markdown"), Type.Literal("latex"), Type.Literal("table")], { description: "text | markdown | latex | table" }),
 			source: Type.Optional(Type.String({ description: "The content of a text, markdown or latex block" })),
 			cells: Type.Optional(Type.Array(Type.Array(Type.String()), { description: "Rows of cells, for a table block" })),
-			near: Type.Optional(Type.Union([Type.Object({ object: Type.String() }), Type.Object({ stroke: Type.String() })], { description: "An object or stroke on the board to place the block beside" })),
+			near: Type.Optional(
+				Type.Union([Type.Object({ object: Type.String() }), Type.Object({ stroke: Type.String() }), Type.Object({ cell: Type.String() }), Type.Object({ cells: Type.String() })], {
+					description: "What to place the block beside: an object id, a stroke id, or cells of the newest drawing's grid (handwriting), e.g. C4 or B2:D3",
+				}),
+			),
 			side: Type.Optional(Type.Union([Type.Literal("right"), Type.Literal("below")], { description: "Which side of `near` (default right)" })),
 		}),
 		{ minItems: 1, maxItems: MAX_CANVAS_WRITE_BLOCKS, description: `1 to ${MAX_CANVAS_WRITE_BLOCKS} blocks` },
@@ -118,13 +130,31 @@ export type CanvasWriteInput = {
 		type: "text" | "markdown" | "latex" | "table";
 		source?: string;
 		cells?: string[][];
-		near?: Extract<AnnotationTarget, { object: string } | { stroke: string }>;
+		near?: AnnotationTarget;
 		side?: "right" | "below";
 	}>;
 };
 
-type Anchor = NonNullable<CanvasWriteInput["blocks"][number]["near"]>;
-const anchorId = (near: Anchor): string => ("object" in near ? near.object : near.stroke);
+/** The message the notes board's Hint button sends: about where the learner is stuck, or about the selected object. */
+export function boardHintText(selectedId: string | null): string {
+	return selectedId ? `${BOARD_HINT} About the selected part: ${selectedId}.` : BOARD_HINT;
+}
+const BOARD_HINT = "Hint, please.";
+/** Is this user message a board hint request? */
+export const isBoardHint = (content: unknown): boolean => typeof content === "string" && content.startsWith(BOARD_HINT);
+
+/** What a recorded canvas_write call wrote, as markdown (the record keeps raw arguments, healed here as at the tool's
+ *  boundary); undefined when it is no valid call. */
+export function canvasWriteText(raw: unknown): string | undefined {
+	const value = structuredClone(healEncodedArguments(raw, canvasWriteInputSchema as never));
+	Value.Convert(canvasWriteInputSchema, value);
+	if (!Value.Check(canvasWriteInputSchema, value)) return undefined;
+	return (value as CanvasWriteInput).blocks
+		.map((b) => (b.type === "table" ? tableRows(b.cells ?? []).join("\n") : b.type === "latex" ? `$$${b.source ?? ""}$$` : (b.source ?? "")))
+		.join("\n\n");
+}
+
+const anchorId = (near: AnnotationTarget): string | null => ("object" in near ? near.object : "stroke" in near ? near.stroke : null);
 
 /** The rectangle an object covers (points of a stroke, endpoints of a shape, the frame of a typed object); null for an empty stroke. */
 function rectOf(o: DrawingObject): Box | null {
@@ -137,18 +167,41 @@ function rectOf(o: DrawingObject): Box | null {
 	return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 }
 
-/** Why a canvas_write call cannot be placed, in words the model can act on; empty when it is fine. */
-export function canvasWriteProblems(input: CanvasWriteInput, scene: DrawingScene): string[] {
+/** Where `near` points, in world units; null when it names nothing with a place. An object is looked up on the canvas
+ *  first and then on the `snapshot` the agent saw (it may have been erased since); cells are read on the snapshot,
+ *  whose grid they belong to, however much the canvas has grown. */
+function anchorRect(near: AnnotationTarget, scene: DrawingScene, snapshot: DrawingScene | null): Box | null {
+	const id = anchorId(near);
+	if (id !== null) {
+		const o = scene.objects.find((x) => x.id === id) ?? snapshot?.objects.find((x) => x.id === id);
+		return o ? rectOf(o) : null;
+	}
+	const box = snapshot && sceneBoundingBox(snapshot);
+	return snapshot && box ? resolveTargetRect(near, snapshot, box) : null;
+}
+
+function nearProblem(near: AnnotationTarget, scene: DrawingScene, snapshot: DrawingScene | null): string | null {
+	const id = anchorId(near);
+	if (id !== null) return [...scene.objects, ...(snapshot?.objects ?? [])].some((o) => o.id === id) ? null : `${id} is not on the board`;
+	const cell = "cell" in near ? near.cell : (near as { cells: string }).cells;
+	const box = snapshot && sceneBoundingBox(snapshot);
+	if (!box) return `there is no drawing to read cell ${cell} on; use an object or a stroke, or leave near out`;
+	return anchorRect(near, scene, snapshot) ? null : `cell ${cell} is not in the drawing's grid (A1 to H${regionGrid(box).rows}, a range is written B2:D3)`;
+}
+
+/** Why a canvas_write call cannot be placed, in words the model can act on; empty when it is fine. `snapshot` is the
+ *  newest drawing the agent was shown of this canvas. */
+export function canvasWriteProblems(input: CanvasWriteInput, scene: DrawingScene, snapshot: DrawingScene | null = null): string[] {
 	const problems: string[] = [];
 	const blocks = input.blocks ?? [];
 	if (blocks.length === 0) problems.push("blocks is empty: give at least 1 block");
 	if (blocks.length > MAX_CANVAS_WRITE_BLOCKS) problems.push(`too many blocks (${blocks.length}): at most ${MAX_CANVAS_WRITE_BLOCKS} per call`);
-	const known = new Set(scene.objects.map((o) => o.id));
 	blocks.forEach((b, i) => {
 		if (b.type === "table") {
 			if (!b.cells || b.cells.length === 0) problems.push(`block ${i + 1}: a table needs cells`);
 		} else if (typeof b.source !== "string" || b.source === "") problems.push(`block ${i + 1}: a ${b.type} block needs a source`);
-		if (b.near && !known.has(anchorId(b.near))) problems.push(`block ${i + 1}: ${anchorId(b.near)} is not on the board`);
+		const near = b.near && nearProblem(b.near, scene, snapshot);
+		if (near) problems.push(`block ${i + 1}: ${near}`);
 	});
 	return problems;
 }
@@ -174,7 +227,7 @@ const intersects = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a
  * New block objects for a canvas_write call (the input already passed canvasWriteProblems). Each block goes beside its
  * `near` anchor, else below everything on the board; a collision moves it down past the box it hit. Deterministic.
  */
-export function placeBlocks(scene: DrawingScene, blocks: CanvasWriteInput["blocks"], newId: (i: number) => string): DrawingObject[] {
+export function placeBlocks(scene: DrawingScene, blocks: CanvasWriteInput["blocks"], newId: (i: number) => string, snapshot: DrawingScene | null = null): DrawingObject[] {
 	const occupied: Box[] = [];
 	for (const o of scene.objects) {
 		const r = rectOf(o);
@@ -182,12 +235,11 @@ export function placeBlocks(scene: DrawingScene, blocks: CanvasWriteInput["block
 	}
 	const bounds = sceneBoundingBox(scene, 0);
 	const top = scene.objects.reduce((m, o) => Math.max(m, o.z), 0);
-	const byId = new Map(scene.objects.map((o) => [o.id, o]));
 	const out: DrawingObject[] = [];
 	blocks.forEach((b, i) => {
 		const h = blockHeight(b);
 		let x = 0, y = 0;
-		const anchor = b.near ? rectOf(byId.get(anchorId(b.near))!) : null;
+		const anchor = b.near ? anchorRect(b.near, scene, snapshot) : null;
 		if (anchor) {
 			if (b.side === "below") { x = anchor.x; y = anchor.y + anchor.h + BLOCK_GAP; }
 			else { x = anchor.x + anchor.w + BLOCK_GAP; y = anchor.y; }

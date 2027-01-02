@@ -261,3 +261,14 @@ describe("sessionMarkdown — annotate (PR 3)", () => {
 		assert.match(md, /- check B2:D3/);
 	});
 });
+
+describe("sessionMarkdown: canvas_write", () => {
+	it("carries what the tutor wrote on the canvas", () => {
+		const md = sessionMarkdown([
+			callMsg("m1", "c1", "canvas_write", { blocks: [{ type: "markdown", source: "What does the 3 do?" }, { type: "latex", source: "x^2" }] }),
+			result("m2", "c1", "canvas_write", undefined),
+		], { anchors: false });
+		assert.match(md, /### Written on the canvas/);
+		assert.match(md, /What does the 3 do\?\n\n\$\$x\^2\$\$/);
+	});
+});

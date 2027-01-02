@@ -96,7 +96,7 @@ const toolNames = (registry: Record<string, { parameters?: unknown }>) => {
 	}
 	return names;
 };
-const ANNOTATE_NAMES = ["drawingId", "marks", "kind", "target", "from", "to", "label", "object", "stroke", "cell", "cells"];
+const ANNOTATE_NAMES = ["drawingId", "marks", "kind", "target", "from", "to", "label", "object", "stroke", "cell", "cells", "near", "side"];
 const DRAWING_REFS = /^(?:[os]\d+|[A-H]\d+(?:[-:][A-H]\d+)?)$/;
 
 /** The backticked names of the canvas fragments one role composes. */
@@ -215,5 +215,15 @@ describe("the pause before the next practice problem: prompt, tool description a
 		assert.equal((await concludeTool(gate).execute("call_c1", concluded as never)).isError, undefined);
 		const refused = await problemTool(gate).execute("call_p2", pose as never);
 		assert.equal(refused.isError, true);
+	});
+});
+
+describe("hints on the canvas", () => {
+	it("every role that can write there composes the same four steps, once", () => {
+		for (const role of ["teacher", "prober", "practice", "notes"] as const) {
+			const prompt = composeInstructions(role);
+			assert.equal(prompt.split("### Hints on his canvas").length, 2, role);
+			assert.ok(!/hint n is rung n|give rung n/.test(prompt), `${role}: a request about another spot starts again, so its number is not the step`);
+		}
 	});
 });

@@ -16,13 +16,12 @@
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { QUESTION_TOOLS } from "../core/pending.ts";
+import { CANVAS_WRITE_TOOL } from "../core/notes-canvas.ts";
 import {
 	failedOutputCallIds,
 	isInputBoundary,
-	PRACTICE_PROBLEM_TOOL,
+	POSE_TOOLS,
 	sendToUserText,
-	WORK_TOOLS,
 	type LhMarkerMessage,
 	type LhMessage,
 } from "../core/native-messages.ts";
@@ -35,11 +34,11 @@ export const markSteer = (drawingId: string, spoke = false) =>
 	`You have not marked his drawing yet. Call annotate on drawing ${drawingId}: a mark on the first place the work breaks, or a check on what holds. ${
 		spoke ? "You have already replied in text, so just mark the drawing; you need not repeat what you said." : "Then tell him in plain text what you saw and what to do next."
 	}`;
-/** The mark steer for a hint turn that carries his drawing: the hint goes
- *  where it points. `spoke` as for markSteer (the hint is already in prose). */
-export const hintMarkSteer = (drawingId: string, spoke = false) =>
-	`Mark his drawing ${drawingId} where your hint points (a circle or arrow at that spot, its label a short question)${
-		spoke ? ". You have already replied in text, so just mark the drawing; you need not repeat what you said." : ", then give the hint in plain text."
+/** The steer for a hint turn that carries his drawing: the hint belongs on his canvas, where he is stuck.
+ *  `spoke` as for markSteer (the hint is already in prose). */
+export const hintWriteSteer = (spoke = false) =>
+	`Write the hint on his canvas with canvas_write, near the spot where he is stuck.${
+		spoke ? " You have already replied in text; you need not repeat what you said." : " Then one short line in the chat saying where it is."
 	}`;
 export const PLAN_INIT_STEER = "Call plan_init with that plan.";
 
@@ -63,7 +62,6 @@ function sinceInput(messages: readonly LhMessage[]): { boundary: LhMessage | und
 	return { boundary: undefined, since: [...messages] };
 }
 
-const POSE_TOOLS: readonly string[] = [...QUESTION_TOOLS, ...WORK_TOOLS, PRACTICE_PROBLEM_TOOL];
 
 /** Does the turn so far reach him: learner-visible prose (a text block or a
  *  clean send_to_user), or, with `orPose`, a question or task posed? */
@@ -82,26 +80,35 @@ function turnSpeaks(since: readonly LhMessage[], orPose: boolean): boolean {
 	return false;
 }
 
+const drawingOf = (boundary: LhMarkerMessage): string | undefined => {
+	const id = (boundary.details as { drawingId?: unknown } | null | undefined)?.drawingId;
+	return typeof id === "string" ? id : undefined;
+};
+const wroteOnCanvas = (since: readonly LhMessage[]) => since.some((m) => m.role === "toolResult" && m.toolName === CANVAS_WRITE_TOOL && !m.isError);
+
 /** RC9: the turn answers a work submission / hint request, yet nothing in it
- *  is learner-visible prose and no question or task was posed. */
+ *  is learner-visible prose and no question or task was posed. A hint asked
+ *  from the open canvas (it carries the drawing) and written there is read there. */
 export function silentAfterSubmission(messages: readonly LhMessage[]): boolean {
 	const { boundary, since } = sinceInput(messages);
 	if (boundary?.role !== "custom") return false;
 	if (boundary.customType !== "work-submission" && boundary.customType !== "hint-request") return false;
+	if (boundary.customType === "hint-request" && drawingOf(boundary) !== undefined && wroteOnCanvas(since)) return false;
 	return !turnSpeaks(since, true);
 }
 
-/** A drawn submission (canvas task or practice thinking), or a hint request
- *  sent with a snapshot of the canvas, whose turn has no successful annotate
- *  ON THAT DRAWING yet: returns the drawing id to mark. A refused annotate, or
- *  one on another drawing, does not count. Drawing-less submissions and
- *  drawing-less hint requests are exempt. */
+/** A drawn submission (canvas task or practice thinking) whose turn has no
+ *  successful annotate ON THAT DRAWING yet, or a hint request sent with a
+ *  snapshot of the canvas whose turn has written nothing on the canvas:
+ *  returns the drawing id. A refused call, or an annotate on another drawing,
+ *  does not count. Drawing-less submissions and hint requests are exempt. */
 export function unmarkedSubmission(messages: readonly LhMessage[]): string | undefined {
 	const { boundary, since } = sinceInput(messages);
 	if (boundary?.role !== "custom") return undefined;
 	if (boundary.customType !== "work-submission" && boundary.customType !== "practice-thinking" && boundary.customType !== "hint-request") return undefined;
-	const drawingId = (boundary.details as { drawingId?: unknown } | null | undefined)?.drawingId;
-	if (typeof drawingId !== "string") return undefined;
+	const drawingId = drawingOf(boundary);
+	if (drawingId === undefined) return undefined;
+	if (boundary.customType === "hint-request") return wroteOnCanvas(since) ? undefined : drawingId;
 	const onThis = new Set<string>();
 	for (const m of since) {
 		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
@@ -143,10 +150,11 @@ export function nextNudge(messages: readonly LhMessage[], done: { used: boolean 
 	// after visible prose it asks only for the marks.
 	const unmarked = unmarkedSubmission(messages);
 	const { boundary, since } = sinceInput(messages);
-	const steer = boundary?.role === "custom" && boundary.customType === "hint-request" ? hintMarkSteer : markSteer;
+	const hint = boundary?.role === "custom" && boundary.customType === "hint-request";
+	const spoke = turnSpeaks(since, false);
 	const text =
 		unmarked !== undefined
-			? steer(unmarked, turnSpeaks(since, false))
+			? hint ? hintWriteSteer(spoke) : markSteer(unmarked, spoke)
 			: silentAfterSubmission(messages)
 				? SILENT_TURN_STEER
 				: planWrittenAsProse(messages)

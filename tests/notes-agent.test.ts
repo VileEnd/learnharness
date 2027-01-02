@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createFauxCore } from "@earendil-works/pi-ai";
 import { drawingStore } from "../src/store/drawings.ts";
-import { canvasWriteTool, type NotesToolContext } from "../src/agent/tools/canvas-write.ts";
+import { notesTools, type NotesToolContext } from "../src/agent/tools/canvas-write.ts";
 import { composeInstructions, createNotesAgent } from "../src/agent/teacher-agent.ts";
 import { NOTES_BOARD_ID } from "../src/core/notes-canvas.ts";
 import type { DrawingScene } from "../src/core/canvas-core.ts";
+
+const canvasWriteTool = (ctx: NotesToolContext) => notesTools(ctx).canvas_write!;
 
 let n = 0;
 function setup() {
